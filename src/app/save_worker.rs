@@ -1,4 +1,3 @@
-//! One serial worker for lexical native-save preparation.
 use crate::app::{dictionary::Snapshot, document::Project};
 use std::{
     path::PathBuf,

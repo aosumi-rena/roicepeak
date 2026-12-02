@@ -1,5 +1,3 @@
-//! Float32 gain, Hann window, and source overlap boundaries.
-
 pub(super) const LENGTH: usize = 480;
 
 pub(super) fn gain(log_gain: f32, fused: bool) -> f32 {

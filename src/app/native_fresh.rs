@@ -105,21 +105,16 @@ fn block(block: &Block, config: &Config, emotions: &Value) -> Result<Value, Stri
             ]))
         })
         .collect::<Result<Vec<Value>, String>>()?;
-    let mut raw = block_shell(block, config, emotions)?;
+    let mut raw = block_shell(block, emotions)?;
     raw["sentence-list"] = Value::Array(list);
     raw["sentence-ranges"] = Value::Array(ranges);
     Ok(raw)
 }
 
-pub(super) fn block_shell(
-    block: &Block,
-    config: &Config,
-    emotions: &Value,
-) -> Result<Value, String> {
+pub(super) fn block_shell(block: &Block, emotions: &Value) -> Result<Value, String> {
     if block.native_owner.is_some() {
         return Err("A new native block cannot reuse a retained owner".into());
     }
-    config.binding(&block.narrator)?;
     let pool = emotions.as_object().ok_or("Native emotion pool missing")?;
     if block
         .parameters

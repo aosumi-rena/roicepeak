@@ -427,6 +427,7 @@ impl Player {
         timing: Arc<CallbackTiming>,
     ) -> Result<cpal::Stream, String> {
         let gain = Arc::clone(&self.gain);
+        let mut ramp = GainRamp::new(f32::from_bits(gain.load(Ordering::Relaxed)), self.rate);
         let failure = Arc::clone(&state);
         device
             .build_output_stream(
@@ -441,8 +442,10 @@ impl Player {
                     let mut position = initial as u32;
                     let mut consumed = false;
                     let mut buffering = false;
-                    let gain = f32::from_bits(gain.load(Ordering::Relaxed));
-                    for frame in out.chunks_mut(config.channels as usize) {
+                    let frames = out.chunks_mut(config.channels as usize);
+                    let target = f32::from_bits(gain.load(Ordering::Relaxed));
+                    let gains = ramp.buffer(target, frames.len());
+                    for (frame, gain) in frames.zip(gains) {
                         let value = if active
                             && state.playing.load(Ordering::Relaxed)
                             && (state.cursor.load(Ordering::Acquire) >> 32) as u32 == epoch

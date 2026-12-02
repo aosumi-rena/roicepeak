@@ -31,7 +31,6 @@ pub(super) fn row(
             for tap in 0..taps {
                 let first = tap * inputs + begin;
                 let last = first + count;
-                // The shape checks cover all loads in each 32-channel group.
                 unsafe {
                     product(
                         &coefficients[first * stride..last * stride],

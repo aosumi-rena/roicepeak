@@ -1,4 +1,3 @@
-//! Sentence ownership and model edits shared by text input and preparation.
 use super::{Block, Project, SentenceState, WordState, alignment, state};
 use crate::app::sentences::{self, SentenceRef};
 impl Block {

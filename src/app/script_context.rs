@@ -1,4 +1,3 @@
-//! Script editor actions use the clicked editor's captured original range.
 use crate::app::{
     editor::EditorApp,
     i18n,
@@ -28,7 +27,6 @@ fn capture_id() -> egui::Id {
     id().with("capture")
 }
 
-/// Preserve the selected range before handling a context click.
 pub(crate) fn capture(
     ui: &egui::Ui,
     block: &crate::app::document::Block,
@@ -51,7 +49,6 @@ pub(crate) fn capture(
     let mut range = egui::TextEdit::load_state(ui.ctx(), editor)
         .and_then(|state| state.cursor.char_range())
         .unwrap_or_else(|| egui::text::CCursorRange::one(egui::text::CCursor::new(0)));
-    // Clamp reused indices without changing cursor orientation.
     let limit = egui::text::CCursor::new(block.text.chars().count()).index;
     range.primary.index = range.primary.index.min(limit);
     range.secondary.index = range.secondary.index.min(limit);
@@ -94,7 +91,6 @@ enum Action {
 
 impl EditorApp {
     pub(crate) fn open_script_context(&mut self, ctx: &egui::Context, capture: Capture) {
-        // Restore the selection without creating an edit or seeking.
         let editor = egui::Id::new(("block-text", capture.block));
         let mut state = egui::TextEdit::load_state(ctx, editor).unwrap_or_default();
         state.cursor.set_char_range(Some(capture.range));
@@ -266,7 +262,6 @@ impl EditorApp {
                 Ok(())
             }
             Action::Register => {
-                // Build the draft from the latest prepared words.
                 if let Some(entry) = registration::entry(&self.project.blocks[index], selection)? {
                     self.begin_dictionary_window();
                     self.dictionary = true;

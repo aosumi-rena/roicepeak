@@ -1,4 +1,3 @@
-//! Literal UTF-8 search and replacement in project blocks.
 use crate::app::style::{button_paint, text_button};
 use crate::app::{document::Project, i18n, style};
 use eframe::egui::{self, Color32, Rect, Response, Sense, Stroke, StrokeKind, Vec2};
@@ -91,7 +90,6 @@ impl FindReplace {
                     start,
                     end: start + self.find.len(),
                 });
-                // Advance one scalar so matches that overlap remain navigable.
                 search_from = start + item.text[start..].chars().next().unwrap().len_utf8();
             }
         }
@@ -412,13 +410,11 @@ impl FindReplace {
     }
 }
 
-// Match discovery includes overlaps; replacement requires disjoint ranges.
 fn replacement_matches(found: &[Match], current: Option<Match>) -> Vec<Match> {
     let mut chosen: Vec<Match> = Vec::with_capacity(found.len());
     for item in found {
         if let Some(previous) = chosen.last_mut() {
             if previous.block == item.block && item.start < previous.end {
-                // The current match takes priority over its preceding overlap.
                 if Some(*item) == current && Some(*previous) != current {
                     *previous = *item;
                 }

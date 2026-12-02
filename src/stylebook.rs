@@ -1,4 +1,3 @@
-//! Unnormalized emotion-row mixtures and explicit model conditioning offsets.
 use crate::{Result, dnni::Node, invalid, phonemes::Cursor};
 use std::collections::BTreeMap;
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -39,7 +38,6 @@ pub struct Stylebook {
     embedding_channels: usize,
 }
 impl Stylebook {
-    /// Retained heap charge, excluding the inline Stylebook itself.
     pub fn estimated_bytes(&self) -> usize {
         use crate::memory as m;
         m::sum([
@@ -199,7 +197,6 @@ impl Stylebook {
         })
     }
 }
-/// Speaker tables store channels by speaker, whereas inference receives one row.
 pub fn speaker_vector(owner: &Node<'_>, index: usize) -> Result<Vec<f32>> {
     let n = if owner.tag == "modl4" {
         owner
@@ -220,7 +217,6 @@ pub fn speaker_vector(owner: &Node<'_>, index: usize) -> Result<Vec<f32>> {
     Ok((0..t.rows()).map(|i| t.row(i)[index]).collect())
 }
 
-/// Raw custom vectors are consecutive slices for each owner in model order.
 pub fn split_speakers(values: &[f32], owners: &[&Node<'_>]) -> Result<BTreeMap<String, Vec<f32>>> {
     if values.iter().any(|v| !v.is_finite()) {
         return Err(invalid("nonfinite custom speaker"));

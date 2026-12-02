@@ -1,4 +1,3 @@
-//! Voice-owned emotion labels and UI order, independent of stylebook row order.
 use crate::app::{
     editor::EditorApp,
     render::EmotionBinding,
@@ -142,7 +141,12 @@ impl EditorApp {
                     .is_some_and(|block| {
                         self.narrator_emotion_enabled(&block.narrator, &control.key)
                     }),
-                crate::app::i18n::text(self.locale, &control.label),
+                selected
+                    .first()
+                    .and_then(|&index| self.catalog.voice(&self.project.blocks[index].narrator))
+                    .map_or(control.label.as_str(), |voice| {
+                        voice.label(self.locale, &control.label)
+                    }),
                 color,
                 mixed,
                 crate::app::i18n::text(self.locale, "Multiple Values"),

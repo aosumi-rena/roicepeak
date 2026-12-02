@@ -1,4 +1,3 @@
-//! Boundary key callbacks run before the local text editor consumes the key.
 use crate::app::{editor::EditorApp, transport::Transport};
 use eframe::egui;
 
@@ -37,7 +36,6 @@ impl EditorApp {
                 else {
                     return None;
                 };
-                // Native allows either Ctrl or Alt separately, but excludes both.
                 if modifiers.ctrl && modifiers.alt || modifiers.mac_cmd {
                     return None;
                 }
@@ -54,7 +52,6 @@ impl EditorApp {
             _ => return,
         };
         let destination = self.project.blocks[left].text.chars().count();
-        // Validate every authored/state limit before starting a transaction.
         let merged = self.project.blocks[left].merged_with(&self.project.blocks[left + 1]);
         ctx.input_mut(|input| {
             input.events.remove(event_at);
@@ -66,7 +63,6 @@ impl EditorApp {
                 self.begin_edit();
                 self.project.blocks[left] = merged;
                 self.project.blocks.remove(left + 1);
-                // Removing the current block clears its selection.
                 self.selection.prune(&self.project);
                 if self.transport != Transport::Playing {
                     self.selection.focus_current(id);

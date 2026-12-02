@@ -1,4 +1,3 @@
-//! Bounded resolution inside one owner-provided plain resource root.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     cell::RefCell,

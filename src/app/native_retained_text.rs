@@ -1,4 +1,3 @@
-//! Current analyzed ranges for retained native sentence and word identities.
 use crate::app::document::SentenceState;
 use serde_json::Value;
 
@@ -55,7 +54,6 @@ pub(super) fn overlay(value: &mut Value, sentence: &SentenceState) -> Result<(),
     if tokens.len() != pairs.len() {
         return Err("Native Save cannot yet create or remove words".into());
     }
-    // Validate the complete projection before modifying this staged sentence.
     for (token, (bytes, scalars)) in tokens.iter_mut().zip(pairs) {
         token["r8"] = bytes;
         token["r32"] = scalars;

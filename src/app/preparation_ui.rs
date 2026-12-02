@@ -1,9 +1,11 @@
-//! Apply query-derived timing before playback.
 use crate::app::{editor::EditorApp, render};
 use eframe::egui;
 
 impl EditorApp {
     pub(crate) fn prepare_project(&mut self) {
+        if self.catalog_load.is_some() {
+            return;
+        }
         let Some(config) = self.render_config.clone() else {
             return;
         };
@@ -15,7 +17,6 @@ impl EditorApp {
         {
             return;
         }
-        // Defer transient editing errors until explicit playback.
         let user_dictionary = match self.dictionary_snapshot() {
             Ok(snapshot) => snapshot,
             Err(error) => {
@@ -48,7 +49,9 @@ impl EditorApp {
             }
             Ok(_) => return,
             Err(error) => {
-                self.render_status = error;
+                if !self.recover_voice_catalog(&error) {
+                    self.render_status = error;
+                }
                 return;
             }
         };
@@ -57,7 +60,9 @@ impl EditorApp {
             .and_then(|dictionary| apply(&self.project, &dictionary, &result));
         match applied {
             Ok(updated) => {
-                // Rebind only after the authoritative application accepted this snapshot.
+                if self.transport != crate::app::transport::Transport::Playing {
+                    self.catalog_retried = false;
+                }
                 let mut result = result;
                 result.source = updated.clone();
                 if self.playback.is_none() && self.rendered_audio.is_empty() {
@@ -83,7 +88,6 @@ impl EditorApp {
     }
 }
 
-/// Shared by the editor and headless preparation diagnostics.
 pub(crate) fn apply(
     source: &crate::app::document::Project,
     dictionary: &crate::app::dictionary::Snapshot,

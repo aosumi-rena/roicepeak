@@ -1,4 +1,3 @@
-//! LF excitation, learned time-varying filters and subband neural noise.
 mod analytic_probe;
 mod complex_fft;
 mod dsp;
@@ -291,7 +290,6 @@ pub struct LtvFft {
     pub inverse: Vec<f32>,
 }
 
-/// Source is already windowed and padded; response uses 1024 packed real-FFT words.
 pub fn diagnostic_ltv_fft(source: &[f32], response: &[f32]) -> Result<LtvFft> {
     let mut buffer = fft_input(source)?;
     let response = fft_input(response)?;
@@ -379,7 +377,6 @@ struct VocoderModel {
 pub struct Render {
     pub stages: BTreeMap<&'static str, Tensor>,
 }
-/// Boundary probe with an explicit shape vector, separating DSP from shape-network error.
 pub fn lf_source(
     physical: &Tensor,
     shape: &Tensor,

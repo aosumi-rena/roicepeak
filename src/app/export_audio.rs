@@ -1,4 +1,3 @@
-//! Mono PCM16 output; FLAC is a real lossless encoder over the same quantization.
 use super::Format;
 use flacenc::{component::BitRepr, error::Verify};
 

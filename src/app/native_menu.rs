@@ -610,29 +610,16 @@ fn show_popup<A: Copy>(
     }
     if outcome.closed {
         egui::Popup::close_id(ctx, id);
-        restore_focus(ctx, id, &session);
+        crate::app::focus::restore_menu(ctx, id, session.previous_focus);
     }
     parent.data_mut(|data| data.insert_temp(session_id, session));
     outcome
 }
 
-fn restore_focus(ctx: &egui::Context, id: Id, session: &Session) {
-    ctx.memory_mut(|memory| {
-        let focus = id.with("input");
-        if memory.has_focus(focus) {
-            if let Some(previous) = session.previous_focus {
-                memory.request_focus(previous);
-            } else {
-                memory.surrender_focus(focus);
-            }
-        }
-    });
-}
-
 pub(crate) fn close(ctx: &egui::Context, id: Id) {
     egui::Popup::close_id(ctx, id);
     if let Some(session) = ctx.data_mut(|data| data.get_temp::<Session>(id.with("session"))) {
-        restore_focus(ctx, id, &session);
+        crate::app::focus::restore_menu(ctx, id, session.previous_focus);
     }
 }
 
@@ -660,7 +647,6 @@ pub(crate) fn show_at_width<A: Copy>(
     show_popup(ui, popup, id, reset, items, minimum_width, None)
 }
 
-/// Opt-in seed for an ordinary selector; action/avatar menus do not use it.
 pub(crate) fn show_selector_at_width<A: Copy>(
     ui: &egui::Ui,
     id: Id,

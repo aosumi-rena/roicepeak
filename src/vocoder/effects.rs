@@ -105,7 +105,6 @@ impl Effects {
             }
         }
         packed[0] = fast_exp(magnitudes[0]);
-        // The packed Nyquist scalar at index 1 is retained by this callback.
         for index in 1..bins {
             let amplitude = fast_exp(magnitudes[index]);
             packed[index * 2] = fast_sin(phases[index] + std::f32::consts::FRAC_PI_2) * amplitude;

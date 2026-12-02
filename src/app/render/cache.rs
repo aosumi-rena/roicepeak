@@ -1,4 +1,3 @@
-//! Bounded resource snapshots and worker-local compiled model caches.
 #[path = "cache_memory.rs"]
 pub(super) mod memory;
 use super::{Request, VoiceBinding};
@@ -114,7 +113,7 @@ pub(super) struct Baseline {
     pub(super) model_stamp: Vec<Stamp>,
     pub(super) dictionary_stamp: Vec<Stamp>,
     pub(super) weights: Vec<f32>,
-    pub(super) pcm: Arc<Vec<f32>>, // Before editor volume.
+    pub(super) pcm: Arc<Vec<f32>>,
     pub(super) segments: Vec<Segment>,
     pub(super) refs: Vec<[usize; 5]>,
     pub(super) nucleus: Vec<bool>,
@@ -218,7 +217,6 @@ impl Cache {
                 }
             },
         );
-        // Keep clips the current request has yet to visit.
         if reserved_count >= MAX_BASELINES || reserved.saturating_add(bytes) > MAX_BASELINE_BYTES {
             return;
         }
@@ -280,25 +278,24 @@ impl Cache {
         })
     }
     pub(super) fn validate_voice(&self, binding: &VoiceBinding) -> CoreResult<ValidatedVoice> {
-        let path = fs::canonicalize(&binding.source)?;
-        if read(&path, 8 * 1024 * 1024)?.as_slice() != binding.source_bytes.as_slice() {
-            return Err(Error(
-                "Voice metadata changed; reload the voice catalog".into(),
-            ));
+        let stale = |error: Error| Error(format!("{}: {error}", super::STALE_VOICE));
+        let path = fs::canonicalize(&binding.source).map_err(|error| stale(error.into()))?;
+        if read(&path, 8 * 1024 * 1024).map_err(stale)?.as_slice()
+            != binding.source_bytes.as_slice()
+        {
+            return Err(Error(super::STALE_VOICE.into()));
         }
         let resources = &binding.resources;
         let mut paths = resources.file_paths();
         let model_files = paths.len();
         paths.push(path.clone());
         for (path, expected) in &binding.metadata_files {
-            if read(path, expected.len())?.as_slice() != expected.as_slice() {
-                return Err(Error(
-                    "Model metadata changed; reload the voice catalog".into(),
-                ));
+            if read(path, expected.len()).map_err(stale)?.as_slice() != expected.as_slice() {
+                return Err(Error(super::STALE_VOICE.into()));
             }
             paths.push(path.clone());
         }
-        let stamp = stamps(&paths, MAX_MODEL_BYTES)?;
+        let stamp = stamps(&paths, MAX_MODEL_BYTES).map_err(stale)?;
         Ok(ValidatedVoice {
             binding: self.binding_snapshot(binding),
             path,
@@ -342,7 +339,7 @@ impl Cache {
         if &stamps(paths, MAX_MODEL_BYTES)? != stamp
             || read(&path, 8 * 1024 * 1024)?.as_slice() != binding.source_bytes.as_slice()
         {
-            return Err(Error("Model resources changed while loading".into()));
+            return Err(Error(super::STALE_VOICE.into()));
         }
         let model_charge = shared.map_or_else(|| manifest.synth.model_memory(), |v| v.model_charge);
         let mut compiled = CachedVoice {

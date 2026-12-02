@@ -1,4 +1,3 @@
-//! Character CNN and word transformer for explicitly supplied language models.
 #[path = "language_characters.rs"]
 pub(crate) mod characters;
 #[path = "language_memo.rs"]
@@ -137,7 +136,6 @@ impl CharacterEncoder {
             self.encode_ids(&ids, budget)
         }
     }
-    /// Special boundary tokens can supply BOW/EOW directly, followed by padding.
     pub fn encode_ids(&self, words: &[Vec<usize>], budget: &mut Budget) -> Result<Tensor> {
         if words.is_empty() || words.len() > 4096 {
             return Err(invalid("word count outside 1..4096"));
@@ -207,7 +205,6 @@ impl CharacterCache {
         ])
     }
 
-    /// Plain CharEmbeds entries: descriptor, NUL-terminated UTF-8 keys, float32 rows.
     pub fn parse(descriptor: &[u8], keys: &[u8], data: &[u8]) -> Result<Self> {
         if descriptor.len() < 8
             || descriptor.len() > 65536
@@ -330,7 +327,6 @@ impl LanguageModel {
             .get()
             .ok_or_else(|| invalid("character boundary embeddings unavailable"))
     }
-    /// Exact cached words use their supplied rows; other words use the character CNN.
     pub fn embed(&self, words: &[String], budget: &mut Budget) -> Result<Tensor> {
         if words.is_empty() || words.len() > 4096 {
             return Err(invalid("word count outside 1..4096"));

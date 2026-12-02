@@ -1,4 +1,3 @@
-//! Japanese dictionary morphology to the explicit token inference interface.
 mod accent;
 mod kana;
 mod normalize;
@@ -96,7 +95,6 @@ impl Word {
     }
 }
 
-/// Parse the dictionary CSV schema with quoted-field support.
 fn fields(record: &str) -> Result<Vec<String>> {
     let mut result = Vec::new();
     let mut field = String::new();
@@ -281,19 +279,15 @@ fn boundary(kind: u32) -> Token {
     }
 }
 
-/// Convert normalized morphology into a complete token tree.
 pub fn convert(morphs: &[Morph]) -> Result<Vec<Token>> {
     Ok(analyze(morphs)?.tokens)
 }
 
-/// Preserve accent-prediction eligibility alongside tokens.
 pub struct Analysis {
     pub tokens: Vec<Token>,
     pub input_ranges: Vec<Option<std::ops::Range<usize>>>,
     pub input_text: Option<String>,
-    /// Raw user-dictionary characters excluded during this analysis normalization.
     pub normalization_exclusions: std::collections::BTreeSet<char>,
-    /// One boolean per syllable, grouped by token; false for BOS/EOS and pauses.
     pub predict: Vec<Vec<bool>>,
 }
 

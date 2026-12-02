@@ -1,4 +1,3 @@
-//! Bounded plain DNNI v1/v2 reader. Unknown aliases remain inspectable.
 mod tags;
 use crate::{
     Result, invalid,
@@ -88,7 +87,6 @@ fn read_node<'a>(
     if child_count > (bytes.len() - payload_end) / 20 || child_count > MAX_NODES - *count {
         return Err(invalid("impossible child count"));
     }
-    // The explicit child count and exact file consumption determine traversal.
     *at = payload_end;
     let mut children = Vec::new();
     for _ in 0..child_count {
@@ -126,7 +124,6 @@ impl Node<'_> {
         }
         Tensor::new(rows, cols, floats(&self.payload[header..]))
     }
-    /// Decode packed coefficients into row-major floats.
     fn dequantized(&self) -> Result<Tensor> {
         let bits = u32_at(self.payload, 0)? as usize;
         let reserved = u32_at(self.payload, 8)?;

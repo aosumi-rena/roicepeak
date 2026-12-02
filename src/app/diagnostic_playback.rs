@@ -97,7 +97,7 @@ pub(super) fn render(
             "same_length_as_eager":same_length, "different_pcm_words":differences,
             "bit_identical_to_eager":same_length && differences == 0,
             "cancelled_source":source.cancelled(), "stale_read_rejected":stale_read_rejected,
-            "eager_profile":rendered.profile, "native_parity_qualified":false
+            "eager_profile":rendered.profile
         })
     );
     if !same_length || differences != 0 {

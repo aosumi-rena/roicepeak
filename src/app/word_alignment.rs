@@ -1,4 +1,3 @@
-//! Bounded surface-sequence alignment with deterministic operation ordering.
 #[derive(Clone, Copy)]
 pub struct Change {
     pub old: Option<usize>,

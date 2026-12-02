@@ -1,4 +1,3 @@
-//! Explicit native-project commands. Dispatch before constructing any GUI state.
 use crate::app::native_project::{NativeProject, TARGET_VERSION};
 use serde_json::{Value, json};
 use std::{ffi::OsString, io::Write, path::Path};
@@ -8,7 +7,6 @@ pub enum Dispatch {
     Exit(i32),
 }
 
-/// Arguments exclude the executable name. Paths retain their OS representation.
 pub fn dispatch(args: &[OsString]) -> Dispatch {
     let Some(command) = args.first().and_then(|v| v.to_str()) else {
         return Dispatch::NotHandled;
@@ -44,7 +42,6 @@ pub fn dispatch(args: &[OsString]) -> Dispatch {
                 "output": output.to_string_lossy(),
                 "bytes_written": bytes,
                 "unchanged_original_bytes": true,
-                "native_editor_acceptance_qualified": false,
             })
         };
         let mut stdout = std::io::stdout().lock();
@@ -102,7 +99,6 @@ fn inspect(project: &NativeProject, input: &Path) -> Value {
             &mut issues,
         );
         let mut sentences = Vec::new();
-        // Core block/sentence containers were validated by NativeProject::parse.
         for (sentence_index, sentence) in block["sentence-list"]
             .as_array()
             .unwrap()
@@ -206,12 +202,11 @@ fn inspect(project: &NativeProject, input: &Path) -> Value {
         "diagnostics_truncated":issues.total>issues.entries.len(),
         "diagnostics":issues.entries,
         "unit_interpretation":{
-            "time-offset":"raw serialized number; application clock/unit unqualified",
-            "syllable.i":"raw serialized number; editor transform unqualified",
-            "phone.d_dt":"d is authored float64: multiplier when dt=0, absolute seconds when dt=1; dt is an integer mode, distinct from boolean nucleus n",
-            "token.r8_r32":"two int32 range endpoints each; coordinate units unqualified"
+            "time-offset":"serialized block offset",
+            "syllable.i":"serialized syllable value",
+            "phone.d_dt":"duration multiplier when dt=0, seconds when dt=1",
+            "token.r8_r32":"two int32 range endpoints each"
         },
-        "native_editor_acceptance_qualified":false,
         "document":root,
     })
 }

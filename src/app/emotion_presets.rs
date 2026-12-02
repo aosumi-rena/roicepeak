@@ -1,4 +1,3 @@
-//! Narrator-scoped preset operations and transient editor state.
 #[path = "emotion_presets_ui.rs"]
 mod ui;
 use crate::app::{
@@ -256,7 +255,9 @@ fn groups_for(app: &EditorApp, state: &State, target: &Target) -> Vec<Group> {
                         .collect(),
                 },
             },
-            label: crate::app::i18n::text(app.locale, &chosen.label).into(),
+            label: app.catalog.voices[metadata.primary_source]
+                .label(app.locale, &chosen.label)
+                .into(),
             builtin: true,
         })
         .collect();

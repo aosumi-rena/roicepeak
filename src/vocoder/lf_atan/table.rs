@@ -1,5 +1,3 @@
-//! atan(i/256), i=16..256, rounded downward to F64.
-
 pub(super) const ANGLES: [f64; 241] = [
     f64::from_bits(0x3faf_f55b_b72c_fde9),
     f64::from_bits(0x3fb0_f99e_a71d_52a6),

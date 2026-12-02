@@ -39,7 +39,6 @@ impl QuantizedMatrix {
         if !(-15..=30).contains(&field) {
             return Err(invalid("unsupported quantized matrix scale domain"));
         }
-        // These power-of-two scale factors are exact in the accepted range.
         let input_scale = f32::from_bits(((127 + field) as u32) << 23);
         let inverse_scale = f32::from_bits(((127 - field) as u32) << 23);
         let outputs = u32_at(p, 12)? as usize;
@@ -133,7 +132,6 @@ impl Workspace {
 }
 
 fn integer_product(weights: &[i16], input: &[i16], output: &mut [i16], add: bool) -> Result<()> {
-    // from_node and product_into already validate the complete I*O layout.
     #[cfg(target_arch = "x86_64")]
     {
         integer::integer_product(weights, input, output, add);

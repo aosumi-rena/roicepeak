@@ -1,4 +1,3 @@
-//! Declarative speaker factory metadata.
 use super::{Description, required, text};
 use roicepeak::vocoder::Effects;
 
@@ -26,7 +25,6 @@ pub(super) fn speaker_identity(
     has_vector: bool,
 ) -> Result<usize, String> {
     let entrance = &description.entrance;
-    // Treat factory identifiers as data and require the declared schema.
     let identifier = required(entrance, "code", 64)?;
     match identifier.as_slice() {
         b"speaker" | b"speaker_v2" => {
@@ -37,7 +35,6 @@ pub(super) fn speaker_identity(
             Ok(usize::from(u16::from_le_bytes([word[0], word[1]])))
         }
         b"speaker_unified" => {
-            // The model validates the nonnegative index against its embedding table.
             let descriptor = required(entrance, "speaker_id", 4)?;
             let word: [u8; 4] = descriptor
                 .try_into()
@@ -45,10 +42,7 @@ pub(super) fn speaker_identity(
             usize::try_from(i32::from_le_bytes(word))
                 .map_err(|_| "Unified narrator speaker_id must be nonnegative".into())
         }
-        b"speaker_unified_v2" if has_vector => {
-            // The declared vector replaces speaker-table lookup.
-            Ok(0)
-        }
+        b"speaker_unified_v2" if has_vector => Ok(0),
         b"speaker_unified_v2" => Err("Unified-v2 narrator requires its speaker vector".into()),
         b"speaker_unified_v3" => {
             let bytes: [u8; 4] = required(entrance, "protocol_version", 4)?
@@ -98,7 +92,6 @@ pub(super) fn speaker_identity(
             {
                 return Err("Unified language list is empty".into());
             }
-            // The model loader validates the vector length.
             Ok(0)
         }
         _ => Err("Unsupported narrator code identifier/revision".into()),

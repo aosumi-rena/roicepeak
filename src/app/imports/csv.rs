@@ -7,7 +7,6 @@ pub(super) fn parse(text: &str, catalog: &CsvCatalog) -> Result<Batch, String> {
     let mut blocks = Vec::new();
     for (line_index, line) in lines(text)?.into_iter().enumerate() {
         let source_line = line_index + 1;
-        // Quotes and backslash escapes deliberately remain ordinary characters.
         let mut cells = Vec::new();
         for cell in line
             .split([',', '\t'])

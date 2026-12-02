@@ -1,4 +1,3 @@
-//! Project snapshots to independent cached speech synthesis.
 use super::{
     JobKind, MAX_AUDIO, PreparedProject, PreparedSentence, RenderProfile, Rendered, RenderedBlock,
     Request, SAMPLE_RATE, Shared, VoiceBinding,
@@ -24,7 +23,6 @@ pub(super) fn user_words(entries: &[Entry]) -> CoreResult<Vec<UserWord>> {
         .iter()
         .filter(|entry| !entry.native.opaque)
         .map(|entry| {
-            // Reuse reading/nucleus validation only; selection happens in the tagger lattice.
             let reading = Pronunciation::new(&entry.word, &entry.reading, entry.accent)?;
             Ok(UserWord {
                 spelling: reading.spelling().into(),
@@ -405,10 +403,11 @@ pub(super) fn perform(
                         dictionary_stamp,
                     );
                 }
-                canonical[sentence.index].words = output.words;
-                canonical[sentence.index].query = output.word_query;
-                canonical[sentence.index].word_positions = output.word_positions;
-                canonical[sentence.index].ssml = None;
+                let state = &mut canonical[sentence.index];
+                let input_words = std::mem::replace(&mut state.words, output.words);
+                let input_ssml = state.ssml.take();
+                state.query = output.word_query;
+                state.word_positions = output.word_positions;
                 block_samples = block_samples
                     .checked_add(output.samples)
                     .filter(|samples| *samples <= MAX_AUDIO)
@@ -419,7 +418,12 @@ pub(super) fn perform(
                 unit_timing.push(output.timing);
                 let start = segments.len();
                 segments.extend(output.segments);
-                unit_ranges.push((sentence.clone(), start..segments.len()));
+                unit_ranges.push((
+                    sentence.clone(),
+                    start..segments.len(),
+                    input_words,
+                    input_ssml,
+                ));
                 if let Some(pcm) = output.pcm {
                     unit_audio.push(pcm);
                 }
@@ -440,10 +444,14 @@ pub(super) fn perform(
                 phones,
             })
             .collect();
-        for (unit, (sentence, segment_range)) in position.sentences.iter().zip(unit_ranges) {
+        for (unit, (sentence, segment_range, input_words, input_ssml)) in
+            position.sentences.iter().zip(unit_ranges)
+        {
             prepared_units.push(PreparedSentence {
                 block: block.id,
                 sentence,
+                input_words,
+                input_ssml,
                 start: unit.start,
                 duration: unit.duration,
                 sample_start: unit.sample_start,

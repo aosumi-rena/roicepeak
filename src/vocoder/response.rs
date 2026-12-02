@@ -1,4 +1,3 @@
-//! Packed spectral and cepstral filter responses.
 use crate::{Result, invalid};
 
 pub(super) const SIZE: usize = 1024;

@@ -1,4 +1,3 @@
-//! Independent output-row work; inner reductions remain entirely sequential.
 use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
 use std::sync::OnceLock;
 
@@ -25,7 +24,6 @@ pub(super) fn pool() -> Option<&'static ThreadPool> {
     .as_ref()
 }
 
-/// Independent row chunks with a separate workspace for each callback.
 pub(super) struct FallibleRows {
     rows: usize,
     grain: usize,
@@ -65,7 +63,6 @@ impl FallibleRows {
         }
     }
 
-    /// Charge every scheduled workspace, including chunks run serially.
     pub(super) fn chunks(&self) -> usize {
         self.rows.div_ceil(self.grain)
     }

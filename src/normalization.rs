@@ -1,4 +1,3 @@
-//! Stored statistics with explicit forward/inverse direction.
 use crate::{Result, dnni::Node, invalid, tensor::Tensor};
 
 #[derive(Debug)]

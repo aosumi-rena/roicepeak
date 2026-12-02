@@ -1,4 +1,3 @@
-//! Typed project-field access.
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy)]

@@ -1,4 +1,3 @@
-//! Shared editor commands for toolbar, menus and key bindings.
 use crate::app::{
     editor::{EditorApp, PendingAction, Popup},
     shortcuts::Command,
@@ -172,7 +171,6 @@ impl EditorApp {
                     self.popup = None;
                     self.voice_replacement = Some(state);
                 }),
-            // These commands do not yet have editor services.
             CheckForUpdates | Help => Err(format!(
                 "{}: {}",
                 self.tr("", command.label()),

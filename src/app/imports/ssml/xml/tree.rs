@@ -1,4 +1,3 @@
-//! Owned XML nodes, including children injected by textual entities.
 use super::{
     Entities, attributes, element_name, preflight, space, tag_end, validation_copy, xml_space,
 };
@@ -222,7 +221,6 @@ fn ordinary(
         let end = text.find(';').ok_or("Unclosed XML entity")?;
         let value = entities.reference(&text[..end])?;
         if value.starts_with('<') && value.chars().nth(1).is_some() {
-            // Injected children precede the still-pending ordinary text node.
             let mut cursor = 0;
             while let Some(range) = fragment(&value, &mut cursor)? {
                 let source = &value[range];

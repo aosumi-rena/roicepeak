@@ -1,4 +1,3 @@
-//! Output-only playback. Rendering samples stay unchanged; device conversion is separate.
 #[path = "audio_stream.rs"]
 mod live;
 #[path = "audio_resample.rs"]
@@ -18,6 +17,47 @@ use timing::{CallbackTiming, LoadTiming};
 pub struct Output {
     pub id: String,
     pub name: String,
+}
+
+struct GainRamp {
+    current: f32,
+    target: f32,
+    step: f32,
+    remaining: usize,
+    length: usize,
+}
+
+impl GainRamp {
+    fn new(gain: f32, sample_rate: u32) -> Self {
+        Self {
+            current: gain,
+            target: gain,
+            step: 0.0,
+            remaining: 0,
+            length: ((f64::from(sample_rate) * 0.05).floor() as usize).max(1),
+        }
+    }
+
+    fn buffer(&mut self, target: f32, frames: usize) -> impl Iterator<Item = f32> {
+        if target != self.target {
+            self.target = target;
+            self.remaining = self.length;
+            self.step = (target - self.current) / self.length as f32;
+        }
+        let mut sample_gain = self.current;
+        self.remaining = self.remaining.saturating_sub(frames);
+        self.current = if self.remaining == 0 {
+            target
+        } else {
+            self.current + frames as f32 * self.step
+        };
+        let increment = (self.current - sample_gain) / frames.max(1) as f32;
+        (0..frames).map(move |_| {
+            let gain = sample_gain;
+            sample_gain += increment;
+            gain
+        })
+    }
 }
 pub fn outputs() -> Result<Vec<Output>, String> {
     let host = cpal::default_host();
@@ -188,16 +228,14 @@ impl Player {
         self.cursor.store(start, Ordering::Relaxed);
         Ok(())
     }
-    pub fn gain(&self, value: f32) {
-        self.gain.store(
-            if value.is_finite() {
-                value.clamp(0.0, 2.0)
-            } else {
-                0.0
-            }
-            .to_bits(),
-            Ordering::Relaxed,
-        );
+    pub fn set_volume(&self, percent: f32) {
+        let gain = if percent.is_finite() && percent > 0.0 {
+            let position = f64::from(percent.min(100.0)) / 100.0;
+            10.0_f64.powf(-30.0 * (1.0 - position) / 20.0) as f32
+        } else {
+            0.0
+        };
+        self.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
     pub fn take_error(&self) -> Option<String> {
         self.error.try_lock().ok().and_then(|mut e| e.take())
@@ -210,7 +248,6 @@ impl Player {
     ) -> Result<(), String> {
         self.load_for_generation(pcm, source_rate, output_id, 0)
     }
-    /// Associate device preparation and first consumed callback with this exact render.
     pub fn load_for_generation(
         &mut self,
         pcm: Arc<Vec<f32>>,
@@ -234,7 +271,6 @@ impl Player {
         self.timing = Some(timing);
         result
     }
-    /// Poll delivery updates on the control thread.
     pub fn poll_output_timing(&mut self) -> Option<OutputTimings> {
         self.timing.as_mut()?.poll()
     }
@@ -326,6 +362,7 @@ impl Player {
         let repeating = self.repeating.clone();
         let range = self.range.clone();
         let gain = self.gain.clone();
+        let mut ramp = GainRamp::new(f32::from_bits(gain.load(Ordering::Relaxed)), self.rate);
         let error = self.error.clone();
         let playing_error = self.playing.clone();
         if config.channels == 0 {
@@ -344,8 +381,10 @@ impl Player {
                     let range_start = (range & 0xffff_ffff) as usize;
                     let range_end = ((range >> 32) as usize).min(samples.len());
                     let valid_range = range_start < range_end;
-                    let gain = f32::from_bits(gain.load(Ordering::Relaxed));
-                    for frame in out.chunks_mut(config.channels as usize) {
+                    let frames = out.chunks_mut(config.channels as usize);
+                    let target = f32::from_bits(gain.load(Ordering::Relaxed));
+                    let gains = ramp.buffer(target, frames.len());
+                    for (frame, gain) in frames.zip(gains) {
                         if active && valid_range && pos < range_start {
                             pos = range_start;
                         }
@@ -386,7 +425,6 @@ impl Player {
             .map_err(|e| e.to_string())
     }
 }
-/// Convert synthesized samples to the selected device or export rate.
 pub(crate) fn resample(input: &[f32], source: u32, target: u32) -> Result<Vec<f32>, String> {
     if source == 0 || target == 0 {
         return Err("Invalid audio sample rate".into());

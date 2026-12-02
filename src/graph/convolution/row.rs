@@ -1,4 +1,3 @@
-//! Ordered forward Conv row composition; input padding rows are supplied explicitly.
 #[allow(unsafe_code)]
 #[path = "../matrix_storage/fused_product.rs"]
 mod fused;

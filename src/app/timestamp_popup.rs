@@ -147,7 +147,7 @@ pub(crate) fn show(app: &mut EditorApp, ui: &egui::Ui, ctx: &egui::Context, scre
                 Id::new("timestamp-reset"),
                 Sense::click(),
             );
-            crate::app::native_icons::paint_dialog(ui, reset.rect, style::Icon::Undo);
+            crate::app::native_icons::paint_reset(ui, reset.rect);
             let reset = crate::app::root_tooltip::attach(reset, tr("Reset"));
             if reset.clicked() {
                 draft.edit = None;

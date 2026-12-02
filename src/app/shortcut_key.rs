@@ -1,4 +1,3 @@
-//! Logical shortcut keys and chord display.
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +117,6 @@ impl Chord {
         parts.join("+")
     }
 
-    /// Logical modifiers with platform-specific Command handling.
     pub fn from_egui(key: egui::Key, modifiers: egui::Modifiers) -> Option<Self> {
         let key = match key {
             egui::Key::Colon => Key::Symbol(':'),

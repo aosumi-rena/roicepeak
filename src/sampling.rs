@@ -1,4 +1,3 @@
-//! Explicit single-pass acoustic sampler and reproducible random inputs.
 mod pcg;
 pub(crate) mod streaming;
 
@@ -117,7 +116,6 @@ impl NoiseKind {
     }
 }
 
-/// MT19937 polar or PCG ziggurat normal noise.
 pub struct NormalStream {
     state: [u32; 624],
     index: usize,

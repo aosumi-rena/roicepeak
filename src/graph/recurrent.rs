@@ -1,4 +1,3 @@
-//! Ordered GRU stages over retained matrix kernels.
 use super::generated_activation::{GeneratedActivation, Kind};
 use super::matrix_storage::{Matrix, Workspace};
 use super::{Budget, children, payload, vector};
@@ -148,7 +147,6 @@ impl Gru {
             >= super::parallel::MIN_PARALLEL_MACS
             && let Some(pool) = super::parallel::pool()
         {
-            // Charge both directions before scheduling either pass.
             for branch in [&forward_budget, &backward_budget] {
                 budget.spend(branch.multiply_adds, branch.output_elements)?;
             }
@@ -299,7 +297,6 @@ impl Gru {
             output.row_mut(time).copy_from_slice(&hidden);
         }
         output.ensure_finite()?;
-        // Publish caller state only after all rows succeed.
         state.copy_from_slice(&hidden);
         Ok(output)
     }

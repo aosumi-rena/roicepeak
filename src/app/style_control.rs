@@ -12,20 +12,17 @@ pub(super) fn policy(ui: &egui::Ui) -> ValuePolicy {
         .unwrap_or_default()
 }
 
-pub fn nonnegative<R>(
+pub fn scalar_control<R>(
     ui: &mut egui::Ui,
-    restrict: bool,
+    nonnegative: bool,
     show: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    if !restrict {
-        return show(ui);
-    }
-    let key = egui::Id::new("nonnegative-control");
+    let key = egui::Id::new("scalar-nonnegative");
     struct Restore(egui::Context, Option<bool>);
     impl Drop for Restore {
         fn drop(&mut self) {
             self.0.data_mut(|data| {
-                let key = egui::Id::new("nonnegative-control");
+                let key = egui::Id::new("scalar-nonnegative");
                 if let Some(value) = self.1 {
                     data.insert_temp(key, value);
                 } else {
@@ -36,19 +33,20 @@ pub fn nonnegative<R>(
     }
     let original = ui.ctx().data(|data| data.get_temp::<bool>(key));
     let _restore = Restore(ui.ctx().clone(), original);
-    ui.ctx().data_mut(|data| data.insert_temp(key, true));
+    ui.ctx().data_mut(|data| data.insert_temp(key, nonnegative));
     show(ui)
 }
 
 pub(super) fn limits(ui: &egui::Ui, min: f32, max: f32) -> (f32, f32) {
-    let nonnegative = ui.ctx().data(|data| {
-        data.get_temp::<bool>(egui::Id::new("nonnegative-control"))
-            .unwrap_or(false)
-    });
-    let (low, high) = if nonnegative {
-        policy(ui).nonnegative_limits(min / 100.0, max / 100.0)
-    } else {
-        policy(ui).limits(min / 100.0, max / 100.0)
+    let scalar = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(egui::Id::new("scalar-nonnegative")));
+    let (min, max) = (min / 100.0, max / 100.0);
+    let policy = policy(ui);
+    let (low, high) = match scalar {
+        Some(true) => policy.nonnegative_limits(min, max),
+        Some(false) => policy.scalar_limits(min, max),
+        None => policy.limits(min, max),
     };
     (low * 100.0, high * 100.0)
 }
@@ -262,7 +260,6 @@ fn parameter_row_impl(
                 ui.memory_mut(|memory| memory.surrender_focus(text_id));
             }
         }
-        // Report an authored change only after a successful commit.
     }
     ui.ctx().data_mut(|data| data.insert_temp(state_id, editor));
     let track = Rect::from_min_size(

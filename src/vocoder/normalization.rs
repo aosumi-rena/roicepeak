@@ -1,4 +1,3 @@
-//! Mode-zero voicing and expanded pitch features for vocoder inputs.
 use crate::{
     Result,
     dnni::Node,

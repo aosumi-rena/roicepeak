@@ -1,5 +1,3 @@
-//! Rounded endpoint exponential for packed filter responses.
-
 const FRACTIONS: [f64; 64] = [
     f64::from_bits(0x3ff0_0000_0000_0000),
     f64::from_bits(0x3ff0_2c9a_3e77_8061),

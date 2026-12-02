@@ -1,6 +1,5 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
-/// Input-major coefficients with a channel stride divisible by eight.
 pub fn product_into(
     coefficients: &[f32],
     stride: usize,
@@ -18,7 +17,6 @@ pub fn product_into(
     }
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx") && std::arch::is_x86_feature_detected!("fma") {
-        // The shape checks cover every coefficient load; partial outputs use owned scratch.
         unsafe { product_avx(coefficients, stride, input, output, add) };
         return true;
     }

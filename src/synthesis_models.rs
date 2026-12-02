@@ -207,7 +207,6 @@ impl Synthesizer {
         ModelMemory([(Arc::as_ptr(models).addr(), local), characters, transformer])
     }
 
-    /// Retained voice-specific heap charge.
     pub fn voice_bytes(&self) -> usize {
         m::sum([
             m::arc::<()>(0),
@@ -219,7 +218,6 @@ impl Synthesizer {
         ])
     }
 
-    /// Retained heap charge, excluding the inline Synthesizer itself.
     pub fn estimated_bytes(&self) -> usize {
         self.voice_bytes().saturating_add(self.model_bytes())
     }

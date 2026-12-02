@@ -1,5 +1,3 @@
-//! LF harmonic scaling and transform input packing.
-
 use crate::{Result, invalid};
 
 pub const SIZE: usize = 480;
@@ -28,7 +26,6 @@ fn positive(value: f32) -> bool {
     value.is_finite() && value > 0.0
 }
 
-/// Advance for every input frame, including frames without a voiced contribution.
 pub fn advance_phase(before: f64, period: f32, f0: f32) -> Result<PhaseStep> {
     if !before.is_finite() || !positive(period) || !positive(f0) {
         return Err(invalid(
@@ -124,7 +121,6 @@ pub fn pack_fraction(
         if let Some(arguments) = &mut packed.phase_arguments {
             arguments.push(argument);
         }
-        // The final harmonic still participates in scaling when its slot is discarded.
         if index + 1 < SIZE {
             packed.real[index + 1] = real;
             packed.imaginary[index + 1] = imaginary;

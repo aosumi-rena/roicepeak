@@ -1,4 +1,3 @@
-//! Portrait view preferences belonging only to this editor.
 use super::math::View;
 use serde::{Deserialize, Serialize};
 use std::{

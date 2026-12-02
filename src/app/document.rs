@@ -48,7 +48,6 @@ pub struct Segment {
     pub intonation: f32,
     pub high: bool,
     pub accent_code: u32,
-    /// Explicit user intent, separate from the current derived phone display.
     pub accent_edited: bool,
     pub intonation_delta: f32,
     pub raw_query_intonation: f32,
@@ -70,7 +69,6 @@ pub struct Block {
     pub narrator: VoiceRef,
     pub offset_mode: OffsetMode,
     pub offset_seconds: f64,
-    /// Derived display position; placement uses offset_mode and offset_seconds.
     pub timestamp: f64,
     pub parameters: Parameters,
     pub segments: Vec<Segment>,
@@ -224,8 +222,8 @@ impl Project {
     ) -> Result<(), String> {
         let parameters = |p: &Parameters, correction: bool| {
             if !policy.permits_nonnegative(p.speed.normalized(), 0.5, 2.0)
-                || !policy.permits(p.pitch.normalized(), -1.5, 1.5)
-                || !policy.permits(p.pause.normalized(), 0.5, 2.0)
+                || !policy.permits_scalar(p.pitch.normalized(), -1.5, 1.5)
+                || !policy.permits_scalar(p.pause.normalized(), 0.5, 2.0)
                 || !policy.permits_nonnegative(p.volume.normalized(), 0.0, 2.0)
                 || p.emotions.values().any(|v| {
                     !policy.permits(v.normalized(), if correction { -1.0 } else { 0.0 }, 1.0)

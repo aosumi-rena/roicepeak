@@ -61,13 +61,6 @@ pub(super) fn prepare(
     let volume_gain = layers
         .resolve_with_policy(request.config.value_policy)?
         .volume_gain;
-    let words = session
-        .plan
-        .blocks
-        .iter()
-        .find(|prepared| prepared.id == block.id)
-        .and_then(|prepared| prepared.sentences.get(planned.sentence.index))
-        .ok_or_else(|| Error("Playback sentence state is unavailable".into()))?;
     let mut spec = unit::Spec {
         kind: JobKind::Playback,
         generation: session.generation,
@@ -75,8 +68,8 @@ pub(super) fn prepare(
         original: &block.text[planned.sentence.bytes.clone()],
         language,
         sentence: &planned.sentence,
-        saved_words: &words.words,
-        ssml: words.ssml.as_ref(),
+        saved_words: &planned.input_words,
+        ssml: planned.input_ssml.as_ref(),
         parameters: &block.parameters,
         project_parameters: &request.project.global,
         narrator_parameters: &corrections,
@@ -111,6 +104,17 @@ pub(super) fn prepare(
         unit::prepare(cache, &voice, user.as_ref(), spec, profile, check)?
     };
     check()?;
+    let samples = match &prepared {
+        unit::Prepared::Ready(output) => output
+            .pcm
+            .as_ref()
+            .ok_or_else(|| Error("Playback unit did not produce PCM".into()))?
+            .len(),
+        unit::Prepared::Audio(audio) => audio.samples(),
+    };
+    session
+        .set_stream_length(unit_index, samples)
+        .map_err(Error)?;
     profile.cache_state(cache);
     Ok(prepared)
 }

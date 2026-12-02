@@ -39,7 +39,13 @@ fn wheel_regions_id(viewport: egui::ViewportId) -> egui::Id {
     egui::Id::new(("native-scroll-regions", viewport))
 }
 
-/// Route Windows line events before egui adds its wheel smoothing.
+pub(crate) fn line_wheel_delta(lines: f32) -> f32 {
+    let raw = (lines * 120.0)
+        .round_ties_even()
+        .clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+    (f32::from(raw) * 0.5).clamp(-1000.0, 1000.0) / 256.0
+}
+
 pub(crate) fn raw_input(ctx: &egui::Context, input: &mut egui::RawInput) {
     if !cfg!(target_os = "windows") || ctx.viewport_id() != input.viewport_id {
         return;
@@ -81,12 +87,7 @@ pub(crate) fn raw_input(ctx: &egui::Context, input: &mut egui::RawInput) {
                     }
                     WheelRoute::Horizontal { .. } => (delta.y, true),
                 };
-                let raw = (delta * 120.0)
-                    .round_ties_even()
-                    .clamp(f32::from(i16::MIN), f32::from(i16::MAX))
-                    as i16;
-                let amount = (f32::from(raw) * 0.5).clamp(-1000.0, 1000.0);
-                let amount = amount * (1.0 / 256.0);
+                let amount = line_wheel_delta(delta);
                 let amount = if viewport {
                     f64::from(amount) * 16.0 * 12.0
                 } else {
@@ -230,7 +231,7 @@ pub(crate) fn show<R>(
         true,
         false,
         |ui, content| {
-            let card = Rect::from_min_size(content.min + Vec2::splat(24.0), card_size);
+            let card = Rect::from_min_size(content.min + Vec2::new(8.0, 24.0), card_size);
             add_contents(ui, card)
         },
     )
@@ -271,7 +272,6 @@ fn show_inner<R>(
             .layout(Layout::top_down(Align::Min)),
     );
     host.set_clip_rect(viewport.intersect(ui.clip_rect()));
-    // ScrollArea hashes its input salt before deriving the persistent state ID.
     let scroll_id = host.make_persistent_id(egui::IdSalt::new(SCROLL_SALT));
     let held_id = scroll_id.with("native-thumb");
     if reset {
@@ -298,6 +298,74 @@ fn show_inner<R>(
     let visible = extent > page && page > 0.0;
     register_wheel_region(&host, scroll_id, viewport, visible, WheelRoute::Vertical);
     offset = wheel_offset(&host, scroll_id, viewport, visible, offset, maximum);
+    let (offset, active) = thumb_input(&host, held_id, track, extent, page, offset);
+    host.spacing_mut().scroll = egui::style::ScrollStyle {
+        floating: true,
+        floating_allocated_width: 0.0,
+        bar_inner_margin: 0.0,
+        bar_outer_margin: 13.0,
+        bar_width: 6.0,
+        floating_width: 6.0,
+        dormant_handle_opacity: 1.0,
+        active_handle_opacity: 1.0,
+        interact_handle_opacity: 1.0,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        fade: egui::style::ScrollFadeStyle {
+            strength: 0.0,
+            size: 0.0,
+        },
+        ..Default::default()
+    };
+    let output = egui::ScrollArea::vertical()
+        .id_salt(SCROLL_SALT)
+        .vertical_scroll_offset(offset as f32)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
+        .auto_shrink([false, false])
+        .max_width(viewport.width())
+        .max_height(viewport.height())
+        .min_scrolled_width(0.0)
+        .min_scrolled_height(0.0)
+        .scroll_bar_rect(Rect::from_min_max(
+            viewport.min + Vec2::new(0.0, bar_insets.y.min(viewport.height())),
+            viewport.max,
+        ))
+        .show_viewport(&mut host, |ui, visible_content| {
+            ui.set_style(content_style);
+            let (mut content, _) = ui.allocate_exact_size(content_size, Sense::hover());
+            if truncate_offset {
+                content = content.translate(Vec2::new(0.0, visible_content.top().fract()));
+            }
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(content)
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            add_contents(&mut child, content)
+        });
+    paint_thumb(
+        &host,
+        track,
+        extent,
+        page,
+        f64::from(output.state.offset.y),
+        active,
+    );
+    output
+}
+
+fn thumb_input(
+    host: &Ui,
+    held_id: egui::Id,
+    track: Rect,
+    extent: f64,
+    page: f64,
+    mut offset: f64,
+) -> (f64, bool) {
+    let visible = extent > page && page > 0.0;
+    let maximum = (extent - page).max(0.0);
     let mut held = host.data_mut(|data| data.get_temp::<Held>(held_id));
     let (pointer, pressed, down, now) = host.input(|input| {
         (
@@ -368,63 +436,46 @@ fn show_inner<R>(
                 (repeat_at - now).max(0.0),
             ));
     }
-    host.spacing_mut().scroll = egui::style::ScrollStyle {
-        floating: true,
-        floating_allocated_width: 0.0,
-        bar_inner_margin: 0.0,
-        bar_outer_margin: 13.0,
-        bar_width: 6.0,
-        floating_width: 6.0,
-        dormant_handle_opacity: 1.0,
-        active_handle_opacity: 1.0,
-        interact_handle_opacity: 1.0,
-        dormant_background_opacity: 0.0,
-        active_background_opacity: 0.0,
-        interact_background_opacity: 0.0,
-        fade: egui::style::ScrollFadeStyle {
-            strength: 0.0,
-            size: 0.0,
-        },
-        ..Default::default()
-    };
-    let output = egui::ScrollArea::vertical()
-        .id_salt(SCROLL_SALT)
-        .vertical_scroll_offset(offset as f32)
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
-        .auto_shrink([false, false])
-        .max_width(viewport.width())
-        .max_height(viewport.height())
-        .min_scrolled_width(0.0)
-        .min_scrolled_height(0.0)
-        .scroll_bar_rect(Rect::from_min_max(
-            viewport.min + Vec2::new(0.0, bar_insets.y.min(viewport.height())),
-            viewport.max,
-        ))
-        .show_viewport(&mut host, |ui, visible_content| {
-            ui.set_style(content_style);
-            let (mut content, _) = ui.allocate_exact_size(content_size, Sense::hover());
-            if truncate_offset {
-                content = content.translate(Vec2::new(0.0, visible_content.top().fract()));
-            }
-            let mut child = ui.new_child(
-                UiBuilder::new()
-                    .max_rect(content)
-                    .layout(Layout::top_down(Align::Min)),
-            );
-            add_contents(&mut child, content)
-        });
-    if visible {
-        let thumb = Thumb::new(track, extent, page, f64::from(output.state.offset.y));
+    (offset, hover || held.is_some())
+}
+
+fn paint_thumb(ui: &Ui, track: Rect, extent: f64, page: f64, offset: f64, active: bool) {
+    if extent > page && page > 0.0 {
+        let thumb = Thumb::new(track, extent, page, offset);
         let body = Rect::from_min_size(
             egui::pos2(track.left() + 6.0, track.top() + thumb.start as f32 + 3.0),
             Vec2::new(4.0, (thumb.length as f32 - 6.0).max(0.0)),
         );
-        host.painter().rect_filled(
+        ui.painter().rect_filled(
             body,
             2,
-            egui::Color32::from_gray(if hover || held.is_some() { 148 } else { 178 }),
+            egui::Color32::from_gray(if active { 148 } else { 178 }),
         );
     }
-    output
+}
+
+pub(crate) fn script_bar(ui: &Ui, viewport: Rect, maximum: f32, offset: f32) -> f32 {
+    let id = ui.id().with("script-scroll");
+    let page = f64::from(viewport.height().max(0.0));
+    let extent = page + f64::from(maximum);
+    let track = Rect::from_min_max(
+        egui::pos2(
+            viewport.right() - 16.0,
+            (viewport.top() + 21.0).min(viewport.bottom()),
+        ),
+        viewport.max,
+    );
+    let visible = maximum > 0.0 && page > 0.0;
+    register_wheel_region(ui, id, viewport, visible, WheelRoute::Vertical);
+    let offset = wheel_offset(
+        ui,
+        id,
+        viewport,
+        visible,
+        f64::from(offset),
+        f64::from(maximum),
+    );
+    let (offset, active) = thumb_input(ui, id.with("thumb"), track, extent, page, offset);
+    paint_thumb(ui, track, extent, page, offset, active);
+    offset as f32
 }

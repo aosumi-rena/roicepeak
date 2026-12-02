@@ -10,7 +10,8 @@ fn words(left: &WordState, right: &WordState) -> bool {
             a.reading == b.reading
                 && a.accent_edited == b.accent_edited
                 && (!left.pronunciation_edited || a.prediction_eligible == b.prediction_eligible)
-                && (!(a.accent_edited || left.pronunciation_edited) || a.code == b.code)
+                && (!(a.accent_edited || left.pronunciation_edited)
+                    || a.authored_code() == b.authored_code())
                 && a.phones.len() == b.phones.len()
                 && a.phones
                     .iter()

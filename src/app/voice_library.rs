@@ -1,6 +1,13 @@
-//! Catalog selection and resource refresh.
+#[path = "avatar.rs"]
+mod avatar;
 use crate::app::document::VoiceRef;
-use crate::app::{catalog::Catalog, editor::EditorApp, render::Config};
+use crate::app::{
+    catalog::Catalog,
+    editor::EditorApp,
+    render::{self, Config},
+    transport::Transport,
+};
+pub(super) use avatar::Avatar;
 use eframe::egui;
 use std::{
     collections::BTreeMap,
@@ -26,11 +33,6 @@ pub(super) struct CatalogLoad {
     result: Receiver<Result<LoadedCatalog, String>>,
 }
 
-pub(super) struct Avatar {
-    uri: String,
-    bytes: Arc<[u8]>,
-}
-
 fn load_avatars(catalog: &Catalog) -> BTreeMap<String, Avatar> {
     catalog
         .voices
@@ -44,7 +46,7 @@ fn load_avatars(catalog: &Catalog) -> BTreeMap<String, Avatar> {
                 voice.key,
                 content.finish()
             );
-            Some((voice.key.clone(), Avatar { uri, bytes }))
+            Some((voice.key.clone(), Avatar::new(uri, bytes)))
         })
         .collect()
 }
@@ -72,9 +74,7 @@ impl EditorApp {
             .and_then(|voice| self.catalog.identity_source(&voice.collection_name))
             .map_or(key, |voice| voice.key.as_str());
         if let Some(avatar) = self.avatar_cache.get(key) {
-            egui::Image::from_bytes(avatar.uri.clone(), avatar.bytes.clone())
-                .corner_radius(rect.width() * 0.5)
-                .paint_at(ui, rect);
+            avatar.paint(ui, rect);
         }
     }
     pub(crate) fn set_portrait_visible(&mut self, visible: bool) {
@@ -130,21 +130,21 @@ impl EditorApp {
             .unwrap_or_else(|| self.default_narrator())
     }
     pub(crate) fn narrator_name(&self, key: &VoiceRef) -> String {
-        if let Some(voice) = self.catalog.voice(key) {
-            crate::app::i18n::narrator_name(self.locale, &voice.name).to_owned()
-        } else {
-            if key.is_empty() {
-                self.tr("ボイスを選択", "Select a voice")
-            } else {
-                self.tr("利用できないボイス", "Unavailable voice")
-            }
-            .to_owned()
+        if key.is_empty() {
+            return self.tr("ボイスを選択", "Select a voice").to_owned();
         }
+        self.catalog
+            .voice(key)
+            .or_else(|| self.catalog.identity_source(&key.identity))
+            .map_or(key.identity.as_str(), |voice| {
+                voice.label(self.locale, &voice.name)
+            })
+            .to_owned()
     }
     pub(crate) fn instance_name(&self, key: &str) -> String {
         self.catalog
             .instance(key)
-            .map(|voice| crate::app::i18n::narrator_name(self.locale, &voice.name).to_owned())
+            .map(|voice| voice.label(self.locale, &voice.name).to_owned())
             .unwrap_or_else(|| {
                 self.tr("利用できないボイス", "Unavailable voice")
                     .to_owned()
@@ -157,6 +157,41 @@ impl EditorApp {
             .map(|voice| egui::Color32::from_rgb(voice.color[0], voice.color[1], voice.color[2]))
             .unwrap_or(crate::app::style::TEXT)
     }
+    pub(super) fn refresh_voice_catalog(&mut self) -> Result<(), String> {
+        self.catalog_retried = false;
+        self.begin_voice_refresh()
+    }
+
+    pub(super) fn recover_voice_catalog(&mut self, error: &str) -> bool {
+        let stale = error.starts_with(render::STALE_VOICE)
+            || error == "Playback resources changed after query preparation";
+        if !stale || self.catalog_retried {
+            return false;
+        }
+        self.catalog_retried = true;
+        if let Err(error) = self.begin_voice_refresh() {
+            self.transport = Transport::Stopped;
+            self.error = Some(error);
+        }
+        true
+    }
+
+    fn begin_voice_refresh(&mut self) -> Result<(), String> {
+        self.reload_voices()?;
+        let transport = self.transport;
+        if transport == Transport::Playing && self.player.loaded() {
+            self.playhead = self.player.position();
+        }
+        let seek = self.pending_control_seek.take();
+        self.query_basis_current = false;
+        self.invalidate_audio();
+        self.pending_control_seek = seek;
+        let _ = self.player.take_error();
+        self.export.forget_preparation();
+        self.transport = transport;
+        Ok(())
+    }
+
     pub(crate) fn reload_voices(&mut self) -> Result<(), String> {
         if self.catalog_load.is_some() {
             return Ok(());
@@ -194,6 +229,15 @@ impl EditorApp {
     }
 
     pub(super) fn poll_voice_catalog(&mut self, ctx: &egui::Context) {
+        if self.catalog_load.is_none()
+            && self
+                .catalog_monitor
+                .as_ref()
+                .is_some_and(|monitor| monitor.changed())
+            && let Err(error) = self.refresh_voice_catalog()
+        {
+            self.error = Some(error);
+        }
         let Some(load) = &self.catalog_load else {
             return;
         };
@@ -210,12 +254,13 @@ impl EditorApp {
         self.catalog_load = None;
         if !current {
             if let Err(error) = self.reload_voices() {
+                self.transport = Transport::Stopped;
                 self.error = Some(error);
             }
             ctx.request_repaint();
             return;
         }
-        let (catalog, config, avatars) = match result {
+        let (mut catalog, config, mut avatars) = match result {
             Ok(LoadedCatalog {
                 catalog,
                 config: Ok(config),
@@ -230,19 +275,26 @@ impl EditorApp {
                 (catalog, None, avatars)
             }
             Err(error) => {
+                self.transport = Transport::Stopped;
                 self.error = Some(error);
-                (Catalog::default(), None, Default::default())
+                return;
             }
         };
+        let transport = self.transport;
+        let seek = self.pending_control_seek.take();
         self.query_basis_current = false;
         self.invalidate_audio();
+        self.pending_control_seek = seek;
+        self.export.forget_preparation();
         self.portrait_state.clear_resources();
-        for (key, old) in &self.avatar_cache {
-            if avatars.get(key).is_none_or(|new| new.uri != old.uri) {
-                ctx.forget_image(&old.uri);
+        for (key, old) in std::mem::take(&mut self.avatar_cache) {
+            match avatars.get_mut(&key) {
+                Some(new) if new.uri == old.uri => *new = old,
+                _ => ctx.forget_image(&old.uri),
             }
         }
         self.avatar_cache = avatars;
+        self.catalog_monitor = std::mem::take(&mut catalog.watched).monitor(ctx);
         self.catalog = catalog;
         self.render_config = config.map(|mut config| {
             config.value_policy = self.resources.value_policy();
@@ -254,6 +306,13 @@ impl EditorApp {
                 block.narrator = default.clone();
             }
         }
-        self.prepare_project();
+        self.transport = transport;
+        if self.transport == Transport::Playing {
+            if let Err(error) = self.prepare_playback() {
+                self.error.get_or_insert(error);
+            }
+        } else {
+            self.prepare_project();
+        }
     }
 }

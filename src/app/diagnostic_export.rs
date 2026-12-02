@@ -1,4 +1,3 @@
-//! Explicit headless access to the same export backend used by the editor.
 use crate::app::{catalog::Catalog, export, project_files, render, resources::Locations};
 use serde::Deserialize;
 use std::{collections::BTreeMap, ffi::OsString, io::Read, path::Path};
@@ -82,9 +81,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         Path::new(&args[3]),
         args.len() == 5,
     )?;
-    println!(
-        "{}",
-        serde_json::json!({"files":files,"native_parity_qualified":false})
-    );
+    println!("{}", serde_json::json!({"files":files}));
     Ok(())
 }

@@ -1,4 +1,3 @@
-//! Ordered quantized products over independent output lanes.
 #![cfg(target_arch = "x86_64")]
 #![deny(unsafe_op_in_unsafe_fn)]
 
@@ -33,7 +32,6 @@ pub fn integer_product(weights: &[i16], input: &[i16], output: &mut [i16], add: 
         && input.len().checked_mul(width) == Some(weights.len())
         && std::arch::is_x86_feature_detected!("avx2")
     {
-        // Only complete lanes are read or written by the vector loop.
         unsafe { product_avx2(weights, input, output, add) };
         width / 16 * 16
     } else {

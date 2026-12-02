@@ -1,9 +1,7 @@
-//! Explicit project-owned pronunciation entries, applied before morphology.
 use super::{Analysis, Word, accent, finish, morae, word};
 use crate::{Result, frontend::Tagger, invalid};
 use std::collections::BTreeMap;
 
-/// Validated user pronunciation entry.
 pub struct Pronunciation {
     spelling: String,
     reading: String,
@@ -106,7 +104,6 @@ fn append(tagger: &Tagger, text: &str, base: usize, words: &mut Vec<Word>) -> Re
     Ok(())
 }
 
-/// Match normalized user entries leftmost and longest before analysis.
 pub fn analyze_text(
     tagger: &Tagger,
     normalized: &str,

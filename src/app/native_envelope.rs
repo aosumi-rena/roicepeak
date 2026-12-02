@@ -1,4 +1,3 @@
-//! Extend only explicitly needed typed native envelope records.
 use crate::app::{
     document::{Parameters, Project},
     render::Config,
@@ -39,7 +38,20 @@ pub(super) fn extend(
         .map(|block| block.narrator.identity.clone())
         .chain(project.narrator_settings.keys().cloned())
         .collect::<BTreeSet<_>>();
-    let missing = needed.difference(&declared).cloned().collect::<Vec<_>>();
+    let mut known = declared.clone();
+    for (list, field) in [
+        ("blocks", "/narrator/key"),
+        ("global-settings", "/nar"),
+        ("global-emotions", "/nar"),
+    ] {
+        if let Some(rows) = root["project"][list].as_array() {
+            known.extend(
+                rows.iter()
+                    .filter_map(|row| row.pointer(field)?.as_str().map(str::to_owned)),
+            );
+        }
+    }
+    let missing = needed.difference(&known).cloned().collect::<BTreeSet<_>>();
     let mut corrections = project.narrator_settings.clone();
     let new_blocks = project
         .blocks
@@ -60,10 +72,6 @@ pub(super) fn extend(
     if !needs_pool {
         return Ok(corrections);
     }
-    let config = config.ok_or("Native Save requires available narrator resources")?;
-    if config.selections.is_empty() || config.selections.len() > 256 {
-        return Err("Native Save requires 1 to 256 catalog voice sources".into());
-    }
     if !missing.is_empty()
         && declared
             .len()
@@ -77,29 +85,39 @@ pub(super) fn extend(
         .ok_or("Native emotion pool missing")?;
     let mut keys = pool.keys().cloned().collect::<BTreeSet<_>>();
     let mut versions = BTreeMap::<String, i32>::new();
-    for source in config.selections.iter() {
-        if source.identity.is_empty()
-            || source.identity.len() > 4096
-            || source.identity.contains('\0')
-        {
-            return Err("Invalid native narrator identity".into());
+    if !missing.is_empty() {
+        let config = config.ok_or("New native narrators require installed voice resources")?;
+        if config.selections.len() > 256 {
+            return Err("Native catalog exceeds the supported voice count".into());
         }
-        let version =
-            i32::try_from(source.version).map_err(|_| "Native catalog version exceeds int32")?;
-        versions
-            .entry(source.identity.clone())
-            .and_modify(|old| *old = (*old).max(version))
-            .or_insert(version);
-        let binding = config
-            .voices
-            .get(&source.binding_key)
-            .ok_or("Catalog voice binding is missing")?;
-        keys.extend(
-            binding
-                .emotion_bindings
-                .iter()
-                .map(|emotion| emotion.key.clone()),
-        );
+        for source in config
+            .selections
+            .iter()
+            .filter(|s| missing.contains(&s.identity))
+        {
+            if source.identity.is_empty()
+                || source.identity.len() > 4096
+                || source.identity.contains('\0')
+            {
+                return Err("Invalid native narrator identity".into());
+            }
+            let version = i32::try_from(source.version)
+                .map_err(|_| "Native catalog version exceeds int32")?;
+            versions
+                .entry(source.identity.clone())
+                .and_modify(|old| *old = (*old).max(version))
+                .or_insert(version);
+            let binding = config
+                .voices
+                .get(&source.binding_key)
+                .ok_or("Catalog voice binding is missing")?;
+            keys.extend(
+                binding
+                    .emotion_bindings
+                    .iter()
+                    .map(|emotion| emotion.key.clone()),
+            );
+        }
     }
     if keys.len() > 1024
         || keys

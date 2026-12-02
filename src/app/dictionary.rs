@@ -1,4 +1,3 @@
-//! Application-owned user dictionary.
 use crate::app::{editor::EditorApp, style};
 #[path = "dictionary_controls.rs"]
 mod controls;

@@ -1,9 +1,10 @@
-//! Plain voice resource catalog.
 mod artwork;
 mod identity;
 mod inheritance;
+mod labels;
 mod metadata;
 mod style_rows;
+pub(super) mod watch;
 pub use artwork::PortraitSources;
 pub use identity::{EmotionControl, EmotionMetadata, IdentityMetadata};
 mod resolve;
@@ -23,31 +24,37 @@ use std::{
 pub struct Portrait {
     pub bytes: Arc<[u8]>,
     pub pixel_size: [u32; 2],
-    /// Artwork content identity for presentation cache invalidation only.
     pub content_key: u64,
-    /// Source-image crop rectangle. Height -1 is valid; initial scale uses width.
     pub default_region: Option<[i32; 4]>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Voice {
-    /// Runtime resource instance key.
     pub key: String,
     pub name: String,
-    /// Narrator key stored in projects.
+    labels: Arc<labels::Labels>,
     pub collection_name: String,
     pub version: u32,
     pub vendor: String,
     pub languages: Vec<String>,
     pub default_language: Option<Language>,
     pub emotions: Vec<EmotionMetadata>,
-    /// Commercial-use metadata from idc.json.
     pub can_commercial: bool,
     pub color: [u8; 3],
     pub avatar: Option<Vec<u8>>,
     pub portrait_main: Option<Portrait>,
     pub portrait_sources: PortraitSources,
     pub binding: VoiceBinding,
+}
+
+impl Voice {
+    pub fn label<'a>(&'a self, locale: crate::app::i18n::Locale, label: &'a str) -> &'a str {
+        self.labels.text(locale, label)
+    }
+
+    pub fn picker_rank(&self) -> usize {
+        self.labels.rank(&self.collection_name)
+    }
 }
 
 impl VoiceSourceInfo for Voice {
@@ -67,6 +74,7 @@ pub struct Catalog {
     pub voices: Vec<Voice>,
     pub problems: Vec<String>,
     identities: BTreeMap<String, IdentityMetadata>,
+    pub(super) watched: watch::Snapshot,
 }
 
 #[derive(Default)]
@@ -80,6 +88,7 @@ struct Loader {
 }
 impl Loader {
     fn voice(&mut self, root: &resolve::Root, path: PathBuf) -> Result<(), String> {
+        self.catalog.watched.record(&path);
         let path = match fs::canonicalize(&path) {
             Ok(path) => path,
             Err(error) => {
@@ -130,14 +139,19 @@ impl Loader {
 
     fn resolve(&mut self, inspect_portraits: bool) {
         let resolver = inheritance::Resolver::new(&self.records);
+        let mut labels = BTreeMap::new();
         for (index, record) in self.records.iter().enumerate() {
             let root = resolve::Root::plain(record.root.clone());
+            let strings = labels.entry(&record.root).or_insert_with(|| {
+                Arc::new(labels::Labels::load(&root, &mut self.catalog.watched))
+            });
             let path = &record.source;
             let voice = resolver.resolve(index).and_then(|resolved| {
                 metadata::load(
                     &root,
                     path,
                     Arc::clone(&record.bytes),
+                    Arc::clone(strings),
                     resolved,
                     inspect_portraits,
                 )
@@ -193,6 +207,9 @@ impl Loader {
 
     fn plain(&mut self, root: PathBuf, voice: Option<PathBuf>) -> Result<(), String> {
         let directory = root.join("voices");
+        if voice.is_none() {
+            self.catalog.watched.record(&directory);
+        }
         let mut entries = voice.into_iter().collect::<Vec<_>>();
         if entries.is_empty() {
             for entry in
@@ -226,7 +243,6 @@ impl Loader {
 }
 
 impl Catalog {
-    /// Discover plain descriptions only under explicitly configured paths.
     pub fn load_roots(roots: &[PathBuf]) -> Result<Self, String> {
         Self::load(roots, true)
     }
@@ -236,13 +252,27 @@ impl Catalog {
     }
 
     fn load(roots: &[PathBuf], inspect_portraits: bool) -> Result<Self, String> {
-        let discovered = sources::discover(roots)?;
         let mut loader = Loader::default();
+        loader.catalog.watched = watch::Snapshot::new(!inspect_portraits);
+        for root in roots {
+            loader.catalog.watched.record(root);
+        }
+        let discovered = sources::discover(roots)?;
         loader.catalog.problems = discovered.problems;
         for source in discovered.candidates {
             loader.plain(source.root, source.voice)?;
         }
         loader.resolve(inspect_portraits);
+        if !inspect_portraits {
+            for voice in &loader.catalog.voices {
+                for (path, _) in &voice.binding.metadata_files {
+                    loader.catalog.watched.record(path);
+                }
+                for path in voice.binding.resources.file_paths() {
+                    loader.catalog.watched.record(&path);
+                }
+            }
+        }
         if !roots.is_empty() && loader.catalog.voices.is_empty() {
             loader
                 .catalog

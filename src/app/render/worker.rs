@@ -1,4 +1,3 @@
-//! One persistent worker; render requests take priority over coalesced query preparation.
 use super::playback_work::Work as PlaybackWork;
 use super::*;
 use super::{
@@ -7,7 +6,6 @@ use super::{
 };
 use std::sync::{MutexGuard, mpsc};
 
-// Lock results before diagnostics, matching enqueue order.
 enum Publication<'a> {
     Render(MutexGuard<'a, Option<(u64, Result<Rendered, String>)>>),
     Prepare(MutexGuard<'a, Option<(u64, Result<PreparedProject, String>)>>),
@@ -197,7 +195,6 @@ impl Worker {
                         if let Some(pending) = handoff.as_mut() {
                             pending.active_preparation = None;
                         }
-                        // Acquire result locks before diagnostics and final timing.
                         let mut publication = match kind {
                             JobKind::Render => {
                                 worker_shared.result.lock().ok().map(Publication::Render)
@@ -240,7 +237,6 @@ impl Worker {
                             }
                             outcome
                         });
-                        // Publish final state before exposing results; keep file I/O outside the lock.
                         if let Some(ledger) = ledger.as_mut() {
                             ledger.record_memory(&profile);
                         }
@@ -319,7 +315,6 @@ impl Worker {
                                 Ordering::Acquire,
                             );
                         }
-                        // Publish results and idle state before writing diagnostics.
                         if let Ok(mut ledger) = worker_shared.diagnostics.lock() {
                             ledger.persist();
                         }
@@ -358,7 +353,6 @@ impl Worker {
         self.enqueue(request, JobKind::Render, 0.0, None, None, None)
             .map(|_| ())
     }
-    /// Coalesce the latest full project snapshot. This job performs no acoustic/vocoder work.
     pub fn prepare(&mut self, request: Request) -> Result<(), String> {
         self.enqueue(request, JobKind::Prepare, 0.0, None, None, None)
             .map(|_| ())
@@ -424,7 +418,6 @@ impl Worker {
             .pending
             .lock()
             .map_err(|_| "Synthesis queue unavailable")?;
-        // Clear results under their own locks before publishing a new generation.
         let mut result = self
             .shared
             .result

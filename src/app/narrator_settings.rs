@@ -51,7 +51,7 @@ impl EditorApp {
                 let row = Row {
                     identity: voice.collection_name.clone(),
                     instance: primary.key.clone(),
-                    name: crate::app::i18n::narrator_name(self.locale, &voice.name).to_owned(),
+                    name: voice.label(self.locale, &voice.name).to_owned(),
                     controls,
                     expanded: self
                         .resources
@@ -215,7 +215,7 @@ impl EditorApp {
                 Vec2::new(258.0, 26.0),
             );
             let mut display = value.percent();
-            let response = style::nonnegative(ui, index == 0 || index == 3, |ui| {
+            let response = style::scalar_control(ui, index == 0 || index == 3, |ui| {
                 style::parameter_row_padded(
                     ui,
                     (row.id(), "scalar", index),
@@ -254,7 +254,11 @@ impl EditorApp {
                 100.0,
                 0.0,
                 control.enabled,
-                crate::app::i18n::text(locale, &control.binding.label),
+                self.catalog
+                    .instance(&row.instance)
+                    .map_or(control.binding.label.as_str(), |voice| {
+                        voice.label(locale, &control.binding.label)
+                    }),
                 color,
                 28.0,
             );

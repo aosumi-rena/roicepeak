@@ -1,4 +1,3 @@
-//! Transient portrait preferences and bounded lazy artwork cache.
 use crate::app::{
     catalog::{IdentityMetadata, Portrait, Voice},
     document::{Block, Parameters},
@@ -52,13 +51,11 @@ pub struct State {
     pub last_problem: Option<String>,
 }
 impl State {
-    /// Clear cached block IDs when replacing a document or restoring history.
     pub fn clear_choices(&mut self) {
         self.block_choices.clear();
         self.narrator_choices.clear();
         self.scope = Scope::Block;
     }
-    /// Image-loader cleanup is deferred to the next paint, where a Context exists.
     pub fn clear_resources(&mut self) {
         self.reset_images = true;
         if let Some(pending) = &mut self.pending_image {
@@ -120,7 +117,6 @@ impl State {
             .map_or(main, String::as_str)
             .to_owned();
         let mut maximum = weights.get(&selected).copied().unwrap_or(0.0);
-        // Keep the first maximum; portrait weights start at zero.
         for (key, value) in weights {
             if value > maximum {
                 maximum = value;

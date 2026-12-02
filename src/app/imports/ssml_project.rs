@@ -1,4 +1,3 @@
-//! Atomic SSML script replacement with durable pending phoneme annotations.
 use super::{MAX_BYTES, read_bytes, ssml, text};
 use crate::app::{
     document::{Block, OffsetMode, Project, VoiceRef, ssml as annotations},
@@ -17,7 +16,6 @@ pub(super) fn replacement(
     };
     for (index, speech) in script.blocks.into_iter().enumerate() {
         let mut block = Block::new(index as u64 + 1);
-        // Voice name/lang attributes are not selectors on the native import route.
         block.narrator = narrator.clone();
         block.offset_mode = OffsetMode::PreviousEnd;
         block.offset_seconds = speech.delay_seconds;
@@ -63,7 +61,6 @@ impl EditorApp {
         else {
             return Ok(());
         };
-        // Parse/decode and validate the entire proposed project before mutations.
         let input = text::decode(&read_bytes(&path)?)?;
         let script = ssml::parse(&input)?;
         let project = replacement(

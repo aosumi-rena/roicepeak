@@ -1,4 +1,3 @@
-//! Accent analysis and duration/intonation prediction on explicit linguistic rows.
 use crate::{
     Result,
     dnni::Node,
@@ -41,7 +40,6 @@ impl FeatureFormat {
             .map(|(code, _)| *code)
             .ok_or_else(|| invalid("missing prosody flag"))
     }
-    /// Clear the stored half-open flag interval.
     pub fn recode(&self, input: &Tensor, codes: &[u32]) -> Result<Tensor> {
         if input.cols() < 3 || input.rows() != codes.len() {
             return Err(invalid("prosody recode dimensions"));
@@ -229,7 +227,6 @@ impl IntonationModel {
             codes.push(if f[self.format.slots[0]] >= 0.5 {
                 CODES[0]
             } else if input.row(t)[1] == self.format.japanese as f32 {
-                // Strict comparison preserves the first class for equal scores.
                 let mut class = 0;
                 for i in 1..3 {
                     if scores.row(t)[i] > scores.row(t)[class] {
@@ -392,7 +389,6 @@ impl Prosody {
             format,
         })
     }
-    /// Output columns are prosody code, intonation, and whole duration frames.
     pub fn run(
         &self,
         input: &Tensor,
@@ -416,7 +412,6 @@ impl Prosody {
             budget,
         )
     }
-    /// False mask entries retain the supplied linguistic accent code.
     pub fn run_with_prediction(
         &self,
         input: &Tensor,

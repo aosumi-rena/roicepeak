@@ -1,4 +1,3 @@
-//! Rounded phase trigonometry for finite filter parameters.
 mod reduction;
 
 fn number(bits: u64) -> f64 {

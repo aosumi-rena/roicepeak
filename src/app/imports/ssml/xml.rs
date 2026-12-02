@@ -1,4 +1,3 @@
-//! Literal XML names and bounded structure over original source bytes.
 mod tree;
 use super::entities::Entities;
 use std::ops::Range;
@@ -104,7 +103,6 @@ fn preflight(source: &str) -> Result<Option<Range<usize>>, String> {
     Ok(doctype)
 }
 
-/// Keep source positions while the DOM checks only the element structure.
 fn validation_copy(source: &str, doctype: Option<&Range<usize>>) -> Result<String, String> {
     let mut output = source.as_bytes().to_vec();
     let mut cursor = 0;

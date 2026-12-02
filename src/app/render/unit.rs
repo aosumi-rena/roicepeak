@@ -1,4 +1,3 @@
-//! One sentence's canonical query, controls and optional audio.
 #[path = "unit_batch.rs"]
 pub(super) mod batch;
 
@@ -391,6 +390,10 @@ pub(super) fn prepare(
     })))
 }
 impl Audio {
+    pub(super) fn samples(&self) -> usize {
+        self.phones.samples
+    }
+
     pub(super) fn render(
         self,
         profile: &mut RenderProfile,
@@ -418,6 +421,7 @@ impl Audio {
         let started = Instant::now();
         let mut budget = super::engine::render_budget(phones.samples);
         let mut pcm_start = 0;
+        let playback = target.is_some();
         let rendered = if let Some(target) = target {
             let mut scaled = Vec::new();
             let mut emit = |start, samples: &[f32]| {
@@ -454,22 +458,29 @@ impl Audio {
         };
         profile.core_call(authored, &rendered, started.elapsed());
         let mut rendered = rendered?;
-        if pcm_start != 0 {
+        let finished_early = playback
+            && rendered
+                .stages
+                .get("pcm")
+                .is_some_and(|pcm| pcm.rows() < phones.samples);
+        if pcm_start != 0 || finished_early {
             let pcm = rendered
                 .stages
                 .remove("pcm")
                 .ok_or_else(|| Error("Missing playback PCM".into()))?;
-            if pcm.cols() != 1 || pcm_start.checked_add(pcm.rows()) != Some(phones.samples) {
-                return Err(Error(
-                    "Seek PCM length disagrees with sentence timing".into(),
-                ));
+            let samples = pcm_start
+                .checked_add(pcm.rows())
+                .filter(|&end| end <= phones.samples)
+                .ok_or_else(|| Error("Playback PCM exceeds its stream length".into()))?;
+            if pcm.cols() != 1 {
+                return Err(Error("Playback requires mono sentence audio".into()));
             }
             check()?;
             return Ok(RenderedAudio {
                 output: Output {
                     pcm: Some(volume_pcm(Arc::new(pcm.values().to_vec()), volume_gain)?),
                     pcm_start,
-                    samples: phones.samples,
+                    samples,
                     segments: phones.segments,
                     words,
                     word_query,

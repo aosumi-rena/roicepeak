@@ -1,4 +1,3 @@
-//! Windows portrait wheel events before framework smoothing or Ctrl-wheel zoom.
 use eframe::egui::{self, Context, Id, LayerId, Pos2, RawInput, Rect, Ui};
 
 #[derive(Clone)]

@@ -1,4 +1,3 @@
-//! A fixed 1024-complex transform with ordered F32 arithmetic.
 mod first;
 mod ordinary;
 mod twisted;
@@ -27,9 +26,7 @@ fn stage(values: &mut [f32], twisted_stage: bool, inverse_root: bool) {
     }
 }
 
-// Positive-sine when inverse=false, negative-sine when inverse=true; unnormalized.
 pub(super) fn transform(values: &mut [f32; WORDS], inverse: bool, _fused: bool) {
-    // The fixed twiddles round identically for both supported math branches.
     stage(values, false, inverse);
     for i in 0usize..WORDS / 2 {
         let j = i.reverse_bits() >> (usize::BITS - 10);

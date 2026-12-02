@@ -1,4 +1,3 @@
-//! Owner-bound native blocks and sentence composition.
 use super::fresh;
 use crate::app::{
     document::{Block, Project, SentenceState},
@@ -30,12 +29,10 @@ fn sentence(origin: &NativeOrigin, current: &SentenceState) -> Result<Value, Str
         if !current.text.trim().is_empty()
             && (changed_text || !native_adapter::preserves_pronunciation_input(original, current)?)
         {
-            // Validate changed words before preserving their opaque properties.
             fresh::replacement_sentence(current)?;
         }
         return native_adapter::overlay_sentence(original, current);
     }
-    // Replace obsolete tokens as a whole.
     let replacement = fresh::replacement_sentence(current)?;
     let mut value = original.clone();
     for key in ["text", "has-eos", "tokens"] {

@@ -1,4 +1,3 @@
-//! Headless resource inspection and speech export use the editor's actual catalog/worker.
 #[path = "diagnostic_dictionary.rs"]
 mod dictionary;
 #[path = "diagnostic_export.rs"]
@@ -254,12 +253,12 @@ fn run(command: &str, args: &[OsString]) -> Result<(), String> {
         }
         let portrait = voice.portrait_sources.load(emotion)?;
         let report = json!({"key":key,"emotion":emotion,
-            "portrait":portrait.map(|image| {
-                use sha2::{Digest, Sha256};
-                json!({"bytes":image.bytes.len(),"pixel_size":image.pixel_size,
-                    "default_region":image.default_region,
-                    "sha256":crate::app::hex::encode(&Sha256::digest(image.bytes.as_ref()))})
-            }),"native_rendering_parity_qualified":false});
+        "portrait":portrait.map(|image| {
+            use sha2::{Digest, Sha256};
+            json!({"bytes":image.bytes.len(),"pixel_size":image.pixel_size,
+                "default_region":image.default_region,
+                "sha256":crate::app::hex::encode(&Sha256::digest(image.bytes.as_ref()))})
+        })});
         serde_json::to_writer_pretty(std::io::stdout().lock(), &report)
             .map_err(|error| error.to_string())?;
         println!();
@@ -371,7 +370,7 @@ fn run(command: &str, args: &[OsString]) -> Result<(), String> {
         json!({"narrators":narrators,"samples":rendered.pcm.len(),"sample_rate":rendered.rate,
             "blocks":rendered.blocks.iter().map(|block| json!({"id":block.id,"start":block.start,"duration":block.duration,"segments":block.segments.len()})).collect::<Vec<_>>(),
             "elapsed_seconds":started.elapsed().as_secs_f64(),"profile":rendered.profile,"preparation_profile":preparation,
-            "diagnostics_path":crate::app::render::diagnostics_path(),"native_parity_qualified":false})
+            "diagnostics_path":crate::app::render::diagnostics_path()})
     );
     Ok(())
 }

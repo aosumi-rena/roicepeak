@@ -1,4 +1,3 @@
-//! Own durability projection for unconsumed annotations, not a native file codec.
 use super::{Annotation, Pending};
 use crate::app::document::Block;
 use std::ops::Range;
@@ -33,7 +32,6 @@ fn neutral(text: &str, range: Range<usize>, output: &mut Vec<Annotation>) {
     }
 }
 
-/// Preserve annotations outside the edited Unicode-scalar range.
 pub(crate) fn project(
     before: &Block,
     targets: &mut [&mut Block],
@@ -190,7 +188,6 @@ pub(crate) fn slice(pending: &Pending, selection: Range<usize>) -> Result<Option
     Ok(block.sentences.into_iter().next().and_then(|s| s.ssml))
 }
 
-/// Keep incoming fragment offsets local to their own UTF-8 text.
 pub(crate) fn overlay(block: &mut Block, incoming: &[(usize, &Pending)]) -> Result<(), String> {
     let mut preserved = Vec::new();
     let mut offset = 0;
@@ -206,7 +203,6 @@ pub(crate) fn overlay(block: &mut Block, incoming: &[(usize, &Pending)]) -> Resu
         }
         offset += sentence.text.len();
     }
-    // Existing neutral gap records are rebuilt around authored incoming annotations.
     preserved.retain(|(_, a)| !a.ph.is_empty());
     for (start, pending) in incoming {
         pending.validate(&pending.source)?;

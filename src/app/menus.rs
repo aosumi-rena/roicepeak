@@ -44,6 +44,7 @@ impl EditorApp {
         self.pending = None;
         match action {
             PendingAction::New => {
+                self.deferred_open = None;
                 self.native_save = None;
                 self.invalidate_audio();
                 self.history_navigation = true;
@@ -97,6 +98,10 @@ impl EditorApp {
         }
     }
     pub(crate) fn open_path(&mut self, path: std::path::PathBuf) {
+        if self.catalog_load.is_some() {
+            self.deferred_open = Some(path);
+            return;
+        }
         match crate::app::project_files::read(&path, self.render_config.as_ref()) {
             Ok(project) => {
                 self.native_save = None;
@@ -118,6 +123,8 @@ impl EditorApp {
                 self.dirty = false;
                 self.undo.clear();
                 self.redo.clear();
+                self.voice_replacement =
+                    crate::app::replace_voices::State::on_open(&self.project, &self.catalog);
                 self.prepare_project();
             }
             Err(e) => self.error = Some(e),
@@ -265,7 +272,7 @@ impl EditorApp {
                             ),
                         };
                         let mut display = value.percent();
-                        let response = crate::app::style::nonnegative(
+                        let response = crate::app::style::scalar_control(
                             ui,
                             matches!(popup, Popup::Speed | Popup::Volume),
                             |ui| {

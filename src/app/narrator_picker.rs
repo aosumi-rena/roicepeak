@@ -1,4 +1,5 @@
-//! Block narrator tiles and inspector image menus.
+#[path = "narrator_caption.rs"]
+pub(crate) mod caption;
 #[path = "narrator_menu.rs"]
 pub(crate) mod menu;
 use crate::app::{editor::EditorApp, style};
@@ -152,7 +153,6 @@ impl EditorApp {
         }
         .max(64.0);
         let height = content_height.min(screen.height());
-        // Anchor the block menu at the button's upper-right corner.
         let preferred = anchor.rect.right_top();
         let position = Pos2::new(
             preferred
@@ -294,7 +294,6 @@ impl EditorApp {
                                             rect.min + Vec2::new(8.0, 76.0),
                                             Vec2::new(108.0, 24.0),
                                         );
-                                        // Use the shared font calibration.
                                         let galley = ui.painter().layout(
                                             display_name,
                                             style::font(23.04 / 1.48),

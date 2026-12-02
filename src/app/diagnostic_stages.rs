@@ -1,4 +1,3 @@
-//! Exact intermediate exports from the configured voice, without another binary.
 use crate::app::catalog::Catalog;
 use roicepeak::{graph::Budget, manifest::Manifest, phonemes};
 use serde_json::json;
@@ -108,7 +107,7 @@ pub(super) fn render(catalog: &Catalog, args: &[OsString]) -> Result<(), String>
         json!({"voice":key,"token_input_sha256":crate::app::hex::encode(&Sha256::digest(&bytes)),
         "voice_metadata_sha256":crate::app::hex::encode(&Sha256::digest(voice.binding.source_bytes.as_slice())),
         "elapsed_seconds":elapsed,"stages":stages,"references":references,"nucleus":nucleus,
-        "dictionary_frontend_used":false,"native_editor_boundary_applied":false,"native_parity_qualified":false})
+        "dictionary_frontend_used":false,"native_editor_boundary_applied":false})
     );
     Ok(())
 }

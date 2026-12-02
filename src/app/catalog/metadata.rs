@@ -1,4 +1,3 @@
-//! Format-1 plain voice descriptions and narrator metadata.
 #[path = "factory.rs"]
 mod factory;
 use super::{Voice, inheritance::Resolved, resolve, style_rows};
@@ -88,7 +87,6 @@ fn inline(entrance: &Entrance, key: &str, limit: usize) -> Result<Option<Vec<u8>
 fn required(entrance: &Entrance, key: &str, limit: usize) -> Result<Vec<u8>, String> {
     inline(entrance, key, limit)?.ok_or_else(|| format!("Voice entrance lacks {key}"))
 }
-/// Artwork can be inline bytes or a content-addressed JPEG in the resource root.
 fn artwork(root: &resolve::Root, entrance: &Entrance, key: &str, limit: usize) -> Option<Vec<u8>> {
     match super::artwork::load_declared(root, &entrance.files, &entrance.assets, key, limit) {
         Ok(bytes) => bytes,
@@ -124,6 +122,7 @@ pub(super) fn load(
     root: &resolve::Root,
     source: &Path,
     bytes: Arc<Vec<u8>>,
+    labels: Arc<super::labels::Labels>,
     resolved: Resolved,
     inspect_portraits: bool,
 ) -> Result<Voice, String> {
@@ -200,7 +199,6 @@ pub(super) fn load(
             None
         },
     };
-    // Explicit zero offsets disable fields; absent offsets use the format default.
     let offsets = [
         "stylebook_bap_offset_start",
         "stylebook_volume_start",
@@ -262,9 +260,8 @@ pub(super) fn load(
     if narrator.emotion_list.is_empty() || narrator.emotion_list.len() > 1024 {
         return Err("Narrator emotion count limit".into());
     }
-    let mut labels = BTreeSet::new();
+    let mut emotion_labels = BTreeSet::new();
     let mut keys = BTreeSet::new();
-    // Retain declarations only. Nonmain images are resolved lazily when selected.
     let mut portrait_declarations = BTreeMap::new();
     for emotion in &narrator.emotion_list {
         if let Some(id) = emotion
@@ -285,7 +282,9 @@ pub(super) fn load(
     for emotion in narrator.emotion_list {
         text(&emotion.engine_key)?;
         text(&emotion.ui_name)?;
-        if !labels.insert(emotion.ui_name.clone()) || !keys.insert(emotion.engine_key.clone()) {
+        if !emotion_labels.insert(emotion.ui_name.clone())
+            || !keys.insert(emotion.engine_key.clone())
+        {
             return Err("Narrator emotion label or engine key is repeated".into());
         }
         emotions.push(super::EmotionMetadata {
@@ -432,6 +431,7 @@ pub(super) fn load(
             narrator.narrator_id
         },
         collection_name: description.name,
+        labels,
         version: narrator.version,
         vendor: narrator.vendor,
         languages: languages.clone(),

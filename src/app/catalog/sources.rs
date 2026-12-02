@@ -1,4 +1,3 @@
-//! Bounded discovery under paths explicitly configured by the owner.
 use std::{
     collections::BTreeSet,
     fs,
@@ -39,7 +38,6 @@ pub(super) fn discover(paths: &[PathBuf]) -> Result<Discovery, String> {
             }
         };
         if path.is_dir() {
-            // A voices/ path uses the adjacent networks/ and components/ directories.
             if path
                 .file_name()
                 .is_some_and(|name| name.eq_ignore_ascii_case("voices"))
@@ -108,7 +106,6 @@ impl Discovery {
                 return Ok(());
             }
         };
-        // Preserve configured-path and filesystem order.
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -139,7 +136,6 @@ impl Discovery {
                 continue;
             }
             if candidate.is_dir() {
-                // Inspect adjacent banks without descending into model or artwork trees.
                 if voice_root
                     && candidate.file_name().is_some_and(|name| {
                         ["voices", "networks", "components", "assets"]

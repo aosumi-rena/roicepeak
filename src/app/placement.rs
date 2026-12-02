@@ -1,4 +1,3 @@
-//! Block offset modes and sentence placement.
 use crate::app::document::{Block, OffsetMode};
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -31,7 +30,6 @@ impl Planner {
         }
     }
 
-    /// Empty/unprepared blocks do not replace the preceding prepared block.
     pub fn append(
         &mut self,
         block: &Block,
@@ -89,11 +87,9 @@ fn sample_index(seconds: f64, max_samples: usize) -> Result<usize, String> {
     if !samples.is_finite() || samples < 0.0 || samples > max_samples as f64 {
         return Err("Project placement exceeds the synthesis sample budget".into());
     }
-    // Truncate nonnegative sample positions towards zero.
     Ok(samples.trunc() as usize)
 }
 
-/// Mix in original block/sentence order using f32 addition.
 pub fn mix(output: &mut [f32], sample_start: usize, pcm: &[f32]) -> Result<(), String> {
     if sample_start > output.len() {
         return Err("Sentence starts outside the project audio buffer".into());

@@ -14,7 +14,6 @@ fn pair(data: &mut [f32; 1024], j: usize, wr: f32, wi: f32, inverse: bool) {
 }
 
 pub(super) fn apply(data: &mut [f32; 1024], inverse: bool) {
-    // Rounded roots for the quantized pi/1024 angle.
     let c = f32::from_bits(0x3f7fffb1);
     let s = f32::from_bits(0x3b490fc6);
     let mut iodd = c * s;
@@ -42,7 +41,6 @@ pub(super) fn apply(data: &mut [f32; 1024], inverse: bool) {
         if bound == 4 {
             break;
         }
-        // This fixed transform refreshes once, at the quantized pi/4 angle.
         let half_s = f32::from_bits(0x3eb504f3);
         let half_c = f32::from_bits(0x3eb504f3);
         rodd = (sstep * half_c + 0.5) - cstep * half_s;

@@ -1,4 +1,7 @@
-use crate::app::{editor::Mode, resources::Locations};
+use crate::app::{
+    editor::{Mode, script_layout},
+    resources::Locations,
+};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -10,6 +13,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Preferences {
+    #[serde(deserialize_with = "read_font_points")]
     pub font_points: f32,
     pub output_id: String,
     pub global_volume: f32,
@@ -21,7 +25,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            font_points: crate::app::editor::script_layout::DEFAULT_EM,
+            font_points: script_layout::DEFAULT_POINTS,
             output_id: String::new(),
             global_volume: 100.0,
             loop_playback: false,
@@ -31,10 +35,20 @@ impl Default for Preferences {
     }
 }
 
+fn read_font_points<'de, D: serde::Deserializer<'de>>(reader: D) -> Result<f32, D::Error> {
+    let value = f32::deserialize(reader)?;
+    let legacy_default = 23.04_f32 / 1.48;
+    Ok(if value.to_bits() == legacy_default.to_bits() {
+        script_layout::DEFAULT_POINTS
+    } else {
+        value
+    })
+}
+
 impl Preferences {
     pub fn validate(&self) -> Result<(), String> {
         if !self.font_points.is_finite()
-            || !(8.0..=72.0).contains(&self.font_points)
+            || !(script_layout::MIN_POINTS..=script_layout::MAX_POINTS).contains(&self.font_points)
             || !self.global_volume.is_finite()
             || !(0.0..=100.0).contains(&self.global_volume)
             || self.output_id.len() > 4096
@@ -160,7 +174,6 @@ impl State {
                 }
                 self.window_restore = None;
             } else {
-                // Maximizing a hidden Win32 window can reveal it before its first paint.
                 if visible {
                     if target.fullscreen {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));

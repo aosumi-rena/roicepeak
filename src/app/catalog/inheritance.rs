@@ -120,7 +120,6 @@ impl<'a> Resolver<'a> {
             }
         };
         for (key, value) in &record.fields {
-            // A null network selects the inherited network.
             if record.base.is_some() && key == "network" && value.is_null() {
                 continue;
             }

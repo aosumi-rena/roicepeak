@@ -1,4 +1,3 @@
-//! Float32 window construction and overlap boundaries for the LTV filter.
 const LENGTH: usize = 2 * super::dsp::HOP;
 
 fn number(bits: u64) -> f64 {

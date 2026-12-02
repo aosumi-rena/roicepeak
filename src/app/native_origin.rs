@@ -1,4 +1,3 @@
-//! Immutable native document provenance shared by editor snapshots.
 use crate::app::native_project::NativeProject;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -145,7 +144,6 @@ impl NativeOrigin {
         self.0.document.as_bytes()
     }
 
-    /// A moved whole sentence keeps its owner even when its current block changes.
     pub fn validate_links(
         &self,
         blocks: impl IntoIterator<Item = Option<NativeOwner>>,

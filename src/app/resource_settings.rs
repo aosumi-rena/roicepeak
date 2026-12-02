@@ -1,4 +1,3 @@
-//! Explicit source paths for resource detection, persisted in ROICEPEAK preferences.
 use crate::app::{dialog_controls, editor::EditorApp, resources::Locations, style};
 use eframe::egui::{self, Color32, Rect, Sense, Vec2};
 use std::path::PathBuf;
@@ -49,7 +48,6 @@ fn list(ui: &mut egui::Ui, rect: Rect, salt: &str, content: impl FnOnce(&mut egu
         .min_scrolled_width(0.0)
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            // Keep the floating scrollbar clear of path actions and wrapped text.
             ui.set_max_width((ui.available_width() - 16.0).max(0.0));
             content(ui);
         });
@@ -148,11 +146,11 @@ impl EditorApp {
                 let buttons = row(&mut top, bounds, 32.0);
                 let add = Rect::from_min_size(
                     buttons.min,
-                    Vec2::new(300.0_f32.min(buttons.width() - 128.0), 32.0),
+                    Vec2::new(300.0_f32.min(buttons.width() - 160.0), 32.0),
                 );
                 let rescan = Rect::from_min_size(
                     add.right_top() + Vec2::new(8.0, 0.0),
-                    Vec2::new(120.0, 32.0),
+                    Vec2::new(152.0, 32.0),
                 );
                 if style::text_button(
                     ui,
@@ -169,10 +167,16 @@ impl EditorApp {
                         }
                     }
                 }
-                if style::text_button(ui, rescan, self.tr("再検索", "Rescan"), false, enabled)
-                    .clicked()
+                if style::text_button(
+                    ui,
+                    rescan,
+                    self.tr("ボイスを再読み込み", "Reload voices"),
+                    false,
+                    enabled && self.catalog_load.is_none(),
+                )
+                .clicked()
                 {
-                    if let Err(error) = self.apply_resource_locations(draft.clone()) {
+                    if let Err(error) = self.apply_resource_locations(draft.clone(), true) {
                         self.error = Some(error);
                     }
                 }
@@ -264,7 +268,7 @@ impl EditorApp {
                                 egui::Label::new(
                                     egui::RichText::new(format!(
                                         "{}  v{}  {}",
-                                        crate::app::i18n::narrator_name(self.locale, &voice.name),
+                                        voice.label(self.locale, &voice.name),
                                         voice.version,
                                         voice.vendor
                                     ))
@@ -295,7 +299,7 @@ impl EditorApp {
                 let apply = close_button.translate(Vec2::new(-128.0, 0.0));
                 if style::text_button(ui, apply, self.tr("適用", "Apply"), true, enabled).clicked()
                 {
-                    if let Err(error) = self.apply_resource_locations(draft.clone()) {
+                    if let Err(error) = self.apply_resource_locations(draft.clone(), false) {
                         self.error = Some(error);
                     }
                 }
@@ -310,7 +314,7 @@ impl EditorApp {
                 || draft.dictionary != self.resources.dictionary
                 || draft.show_portrait != self.resources.show_portrait)
         {
-            if let Err(error) = self.apply_resource_locations(draft.clone()) {
+            if let Err(error) = self.apply_resource_locations(draft.clone(), false) {
                 self.error = Some(error);
                 self.resource_settings = true;
                 self.resource_draft = Some(draft);
@@ -321,18 +325,24 @@ impl EditorApp {
         self.resource_draft = self.resource_settings.then_some(draft);
     }
 
-    fn apply_resource_locations(&mut self, draft: Locations) -> Result<(), String> {
+    fn apply_resource_locations(
+        &mut self,
+        draft: Locations,
+        force_reload: bool,
+    ) -> Result<(), String> {
         let mut locations = self.resources.clone();
         locations.voice_roots = draft.voice_roots;
         locations.dictionary = draft.dictionary;
         locations.show_portrait = draft.show_portrait;
         locations.validate()?;
-        self.settings_state.save_now(&locations)?;
         let reload = locations.voice_roots != self.resources.voice_roots
             || locations.dictionary != self.resources.dictionary;
-        self.resources = locations;
-        if reload {
-            self.reload_voices()?;
+        if reload || locations.show_portrait != self.resources.show_portrait {
+            self.settings_state.save_now(&locations)?;
+            self.resources = locations;
+        }
+        if reload || force_reload {
+            self.refresh_voice_catalog()?;
         }
         Ok(())
     }

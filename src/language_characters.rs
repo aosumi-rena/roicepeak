@@ -1,4 +1,3 @@
-//! Character sequences and explicit zero rows before the word encoder.
 use crate::{Result, graph::Budget, invalid, tensor::Tensor};
 use std::collections::HashMap;
 

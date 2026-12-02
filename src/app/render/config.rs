@@ -1,4 +1,3 @@
-//! Runtime bindings from voice catalog metadata.
 use crate::app::document::{VoiceRef, VoiceSourceInfo, resolve_source};
 use roicepeak::manifest::ModelResources;
 use std::{
@@ -47,7 +46,6 @@ pub struct VoiceBinding {
     pub metadata_files: Vec<(PathBuf, Vec<u8>)>,
     pub resources: ModelResources,
     pub main_emotion: Option<String>,
-    /// Preserve control order; unmatched keys contribute no synthesis weight.
     pub emotion_bindings: Vec<EmotionBinding>,
 }
 #[derive(Clone, Debug, PartialEq)]

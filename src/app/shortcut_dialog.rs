@@ -1,4 +1,3 @@
-//! Named shortcut slots and their editor drafts.
 use crate::app::{
     editor::EditorApp,
     menus::native_alert,
@@ -103,7 +102,6 @@ impl State {
     }
     fn commit(&mut self, map: &mut ShortcutMap) {
         if let Some(draft) = self.draft.take() {
-            // A conflict never replaces another slot or mutates the stored value.
             let _ = map.assign(draft.slot, draft.chord);
         }
         self.field_rect = None;
@@ -178,9 +176,7 @@ impl State {
     fn close(&mut self, app: &mut EditorApp, ctx: &egui::Context) {
         self.commit(&mut app.shortcuts);
         native_menu::close(ctx, id().with("menu"));
-        if let Some(focus) = self.previous_focus {
-            ctx.memory_mut(|memory| memory.request_focus(focus));
-        }
+        crate::app::focus::restore(ctx, id().with("keyboard"), self.previous_focus);
         *self = Self::default();
     }
     fn confirm(&mut self, app: &mut EditorApp, ctx: &egui::Context) {

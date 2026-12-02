@@ -72,7 +72,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         "window_bits": bits(&result.window),
         "windowed_source_bits": bits(&result.windowed),
         "overlap_bits": bits(&result.overlap),
-        "native_fft_parity_qualified": false,
     }))
     .map_err(|error| error.to_string())?;
     output.push(b'\n');

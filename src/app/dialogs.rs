@@ -1,4 +1,3 @@
-//! Editor child windows.
 #[path = "preferences.rs"]
 mod preferences;
 use eframe::egui::{self, Color32, Vec2};

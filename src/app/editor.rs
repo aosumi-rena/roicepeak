@@ -34,6 +34,8 @@ pub enum PendingAction {
 pub struct EditorApp {
     pub catalog: crate::app::catalog::Catalog,
     pub(super) catalog_load: Option<crate::app::voice_library::CatalogLoad>,
+    pub(super) catalog_retried: bool,
+    pub(super) catalog_monitor: Option<crate::app::catalog::watch::Monitor>,
     pub portrait_state: crate::app::portrait::State,
     pub(super) avatar_cache: std::collections::BTreeMap<String, crate::app::voice_library::Avatar>,
     pub resources: crate::app::resources::Locations,
@@ -57,12 +59,14 @@ pub struct EditorApp {
     pub about: bool,
     pub error: Option<String>,
     pub filename: Option<PathBuf>,
+    pub(super) deferred_open: Option<PathBuf>,
     pub(crate) recent_projects: crate::app::recent_projects::RecentProjects,
     window_title: String,
     pub dirty: bool,
     pub(crate) undo: Vec<crate::app::edit_history::Entry>,
     pub(crate) redo: Vec<crate::app::edit_history::Entry>,
     pub(crate) history_selection: Option<crate::app::block_selection::BlockSelection>,
+    frame_snapshot: Option<Project>,
     pub(crate) phoneme_history: crate::app::phoneme_history::State,
     pub font_points: f32,
     pub(super) script_metrics: script_layout::MetricsCache,
@@ -106,6 +110,7 @@ impl EditorApp {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         locations: Result<crate::app::resources::Locations, String>,
+        deferred_open: Option<PathBuf>,
     ) -> Self {
         let mut fonts = egui::FontDefinitions::default();
         fonts.font_data.clear();
@@ -139,6 +144,8 @@ impl EditorApp {
         let mut editor = Self {
             catalog: crate::app::catalog::Catalog::default(),
             catalog_load: None,
+            catalog_retried: false,
+            catalog_monitor: None,
             avatar_cache: Default::default(),
             portrait_state: Default::default(),
             resources: crate::app::resources::Locations::default(),
@@ -162,14 +169,16 @@ impl EditorApp {
             about: false,
             error: None,
             filename: None,
+            deferred_open,
             recent_projects: Default::default(),
             window_title: "ROICEPEAK".into(),
             dirty: false,
             undo: Vec::new(),
             redo: Vec::new(),
             history_selection: None,
+            frame_snapshot: None,
             phoneme_history: Default::default(),
-            font_points: script_layout::DEFAULT_EM,
+            font_points: script_layout::DEFAULT_POINTS,
             script_metrics: Default::default(),
             dictionary_ui: crate::app::dictionary::Editor::default(),
             dictionary_state: crate::app::dictionary::State::load(),
@@ -278,6 +287,9 @@ impl EditorApp {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
+                if self.recover_voice_catalog(&error) {
+                    return;
+                }
                 self.transport = crate::app::transport::Transport::Stopped;
                 self.render_status = "Synthesis failed".into();
                 self.error = Some(error);
@@ -380,6 +392,11 @@ impl eframe::App for EditorApp {
         crate::app::phoneme_history::begin_frame(&context);
         style::set_value_policy(&context, self.resources.value_policy());
         self.poll_voice_catalog(&context);
+        if self.catalog_load.is_none()
+            && let Some(path) = self.deferred_open.take()
+        {
+            self.request_action(PendingAction::OpenPath(path), &context);
+        }
         self.poll_preparation(&context);
         self.poll_playback(&context);
         self.poll_render(&context);
@@ -387,9 +404,11 @@ impl eframe::App for EditorApp {
             self.render_worker.record_output_timing(timing);
         }
         self.synchronize_transport();
-        let before = self.project.clone();
+        let snapshot = self.frame_snapshot.take().filter(|p| p == &self.project);
+        let synchronized = snapshot.is_some();
+        let before = snapshot.unwrap_or_else(|| self.project.clone());
         self.finish_reading_edit(&context);
-        self.player.gain(self.global_volume / 100.0);
+        self.player.set_volume(self.global_volume);
         if self.player.loaded() {
             self.playhead = self.player.position();
         }
@@ -398,7 +417,9 @@ impl eframe::App for EditorApp {
         if self.player.is_playing() {
             context.request_repaint_after(std::time::Duration::from_millis(16));
         }
-        if let Some(error) = self.player.take_error() {
+        if let Some(error) = self.player.take_error()
+            && !self.recover_voice_catalog(&error)
+        {
             self.transport = crate::app::transport::Transport::Paused;
             self.error = Some(error);
         }
@@ -507,7 +528,7 @@ impl eframe::App for EditorApp {
                         Pos2::ZERO,
                         body_width,
                         &block.text,
-                        self.font_points,
+                        script_layout::font_em(self.font_points),
                     )
                     .stride
                 })
@@ -528,16 +549,20 @@ impl eframe::App for EditorApp {
                 }
             }
         }
-        if !self.history_navigation {
+        let unchanged = synchronized && before.same_content(&self.project);
+        let mut valid = true;
+        if !self.history_navigation && !unchanged {
             if let Err(error) = self.project.commit_edit_state(&before) {
                 self.project = before.clone();
                 self.selection.prune(&self.project);
                 self.error = Some(error);
+                valid = false;
             }
         }
         let selection = self.history_selection.take().unwrap_or(selection_before);
-        self.record_history_frame(&context, before, selection);
-        // Commit this frame's text/history before submitting synthesis.
+        self.frame_snapshot = self
+            .record_history_frame(&context, before, selection, unchanged)
+            .filter(|_| valid);
         self.dispatching_audio = true;
         for command in std::mem::take(&mut self.audio_commands) {
             self.command(command, &context);

@@ -1,4 +1,3 @@
-//! Standing portrait selection and layout.
 #[path = "portrait_state.rs"]
 mod state;
 #[path = "portrait_view.rs"]
@@ -10,6 +9,7 @@ pub use state::State;
 
 pub const PANEL_WIDTH: f32 = 308.0;
 pub const INSET: f32 = 24.0;
+const CORNER_RADIUS: u8 = 8;
 
 pub fn frame(panel: Rect) -> Rect {
     Rect::from_min_size(
@@ -18,7 +18,6 @@ pub fn frame(panel: Rect) -> Rect {
     )
 }
 
-/// Resolve the selected expression for the current block and retained edit scope.
 pub fn show(app: &mut crate::app::editor::EditorApp, ui: &mut Ui, panel: Rect) -> bool {
     let voice_and_block = app
         .selected()
@@ -61,11 +60,9 @@ pub fn show(app: &mut crate::app::editor::EditorApp, ui: &mut Ui, panel: Rect) -
     closed
 }
 
-/// Route portrait wheel events before framework smoothing and zoom gestures.
 pub(crate) fn raw_input(ctx: &egui::Context, input: &mut egui::RawInput) {
     view::raw_input(ctx, input);
 }
-/// Missing expression artwork stays empty; do not substitute another picture.
 fn paint(
     ui: &mut Ui,
     panel: Rect,
@@ -80,14 +77,14 @@ fn paint(
     }
     ui.painter().rect_filled(
         card.translate(Vec2::splat(2.0)),
-        4,
+        CORNER_RADIUS,
         Color32::from_black_alpha(20),
     );
     ui.painter().rect_filled(
         card,
-        4,
+        CORNER_RADIUS,
         if image.is_some() {
-            Color32::WHITE
+            Color32::from_gray(202)
         } else {
             Color32::from_gray(217)
         },
@@ -101,13 +98,22 @@ fn paint(
         image.map(|image| &image.portrait),
         locale,
     );
-    if let Some((image, rect)) = image.zip(image_rect) {
+    if let Some((image, rect)) = image.zip(image_rect).filter(|(_, rect)| rect.is_positive()) {
+        let uv = |point: egui::Pos2| {
+            egui::pos2(
+                (point.x - rect.min.x) / rect.width(),
+                (point.y - rect.min.y) / rect.height(),
+            )
+        };
+        image_ui.set_clip_rect(image_ui.clip_rect().intersect(rect));
         egui::Image::from_bytes(image.uri.clone(), image.portrait.bytes.clone())
-            .paint_at(&image_ui, rect);
+            .uv(Rect::from_min_max(uv(card.min), uv(card.max)))
+            .corner_radius(CORNER_RADIUS)
+            .paint_at(&image_ui, card);
     } else {
         crate::app::native_icons::paint(
             &image_ui,
-            Rect::from_center_size(card.center(), Vec2::splat(40.0)),
+            Rect::from_center_size(card.center(), Vec2::new(40.0, 57.0)),
             Icon::Person,
             Color32::from_gray(158),
             false,
@@ -116,7 +122,7 @@ fn paint(
     }
     ui.painter().rect_stroke(
         card,
-        4,
+        CORNER_RADIUS,
         Stroke::new(1.0, Color32::from_gray(217)),
         StrokeKind::Inside,
     );
@@ -136,6 +142,18 @@ fn paint(
         let [r, g, b] = voice.color;
         Color32::from_rgba_unmultiplied(r, g, b, 204)
     });
-    crate::app::native_icons::paint(ui, close, Icon::Close, color, false, false);
+    paint_close(ui, close, color);
     menu_close || response.clicked()
+}
+
+fn paint_close(ui: &Ui, rect: Rect, color: Color32) {
+    let paint =
+        |rect, tint| crate::app::native_icons::paint(ui, rect, Icon::Close, tint, false, false);
+    let halo = Color32::from_white_alpha(51);
+    for index in 0..8 {
+        let direction = Vec2::angled(index as f32 * std::f32::consts::FRAC_PI_4);
+        paint(rect.translate(direction * 1.8), halo);
+    }
+    paint(rect, Color32::WHITE);
+    paint(rect, color);
 }

@@ -1,4 +1,3 @@
-//! Modern pitch and timbre stages. Inputs remain explicit and independently comparable.
 pub(crate) mod streaming;
 use crate::{
     Result,

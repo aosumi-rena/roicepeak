@@ -1,4 +1,3 @@
-// Generated from Unicode 13.0.0. See assets/dependency-NOTICE.md.
 #[rustfmt::skip]
 pub(super) const PREFIX_BYTE_LENGTHS: &[usize] = &[18, 17, 15, 14, 12, 9, 8, 6, 5, 4, 3, 2];
 #[rustfmt::skip]

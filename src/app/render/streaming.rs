@@ -12,6 +12,7 @@ use std::{
 struct Unit {
     state: AtomicU8,
     seek_preroll: AtomicUsize,
+    stream_samples: OnceLock<usize>,
     pcm: OnceLock<PcmRange>,
     prefix: Mutex<Prefix>,
 }
@@ -33,6 +34,7 @@ pub struct Playback {
     initial_sample: usize,
     initial_read: AtomicBool,
     units: Vec<Unit>,
+    reserved_samples: Mutex<usize>,
     queue: Mutex<VecDeque<usize>>,
     signal: (Mutex<u64>, Condvar),
     wake: SyncSender<()>,
@@ -73,6 +75,7 @@ impl Playback {
             .map(|_| Unit {
                 state: AtomicU8::new(0),
                 seek_preroll: AtomicUsize::new(0),
+                stream_samples: OnceLock::new(),
                 pcm: OnceLock::new(),
                 prefix: Mutex::new(Prefix::default()),
             })
@@ -83,6 +86,7 @@ impl Playback {
             initial_sample,
             initial_read: AtomicBool::new(false),
             units,
+            reserved_samples: Mutex::new(0),
             queue: Mutex::new(VecDeque::new()),
             signal: (Mutex::new(0), Condvar::new()),
             wake,
@@ -95,35 +99,44 @@ impl Playback {
         self.plan.samples as f64 / f64::from(SAMPLE_RATE)
     }
     pub(super) fn seek_target(&self, index: usize) -> usize {
-        let unit = &self.plan.units[index];
-        let length = (unit.duration * f64::from(SAMPLE_RATE)).round() as usize;
-        let local = self.initial_sample.saturating_sub(unit.sample_start);
-        if local < length { local } else { 0 }
+        let range = self.sample_range(index);
+        if range.contains(&self.initial_sample) {
+            self.initial_sample - range.start
+        } else {
+            0
+        }
     }
 
     pub(crate) fn covers_seek(&self, seconds: f64) -> bool {
         let frame = crate::app::audio::seek_sample(seconds, SAMPLE_RATE, self.plan.samples, true);
-        if frame.saturating_add(1) < self.initial_sample {
+        if frame < self.initial_sample {
             return self.units.iter().enumerate().all(|(index, unit)| {
-                self.seek_target(index) == 0
-                    || unit.pcm.get().map_or_else(
-                        || {
-                            unit.prefix
-                                .lock()
-                                .is_ok_and(|prefix| prefix.start == Some(0))
-                        },
-                        |pcm| pcm.start == 0,
-                    )
+                let range = self.sample_range(index);
+                if range.end <= frame {
+                    return true;
+                }
+                let local = frame.saturating_sub(range.start);
+                if let Some(pcm) = unit.pcm.get() {
+                    return local >= pcm.start;
+                }
+                unit.prefix.lock().is_ok_and(|prefix| {
+                    prefix
+                        .start
+                        .map_or_else(|| self.seek_target(index) == 0, |start| local >= start)
+                })
             });
         }
         self.units.iter().enumerate().all(|(index, unit)| {
-            let planned = &self.plan.units[index];
-            let length = (planned.duration * f64::from(SAMPLE_RATE)).round() as usize;
+            let range = self.sample_range(index);
             let preroll = unit.seek_preroll.load(Ordering::Acquire);
-            let Some(local) = frame.checked_sub(planned.sample_start) else {
+            if !range.contains(&frame) {
                 return true;
-            };
-            if preroll == 0 || local >= length || unit.pcm.get().is_some() {
+            }
+            let local = frame - range.start;
+            if let Some(pcm) = unit.pcm.get() {
+                return local >= pcm.start;
+            }
+            if preroll == 0 {
                 return true;
             }
             unit.prefix.lock().is_ok_and(|prefix| {
@@ -184,9 +197,36 @@ impl Playback {
     pub fn prefetch(&self, cursor: usize) {
         self.demand(cursor, cursor.saturating_add(SAMPLE_RATE as usize));
     }
+    pub(super) fn set_stream_length(&self, index: usize, samples: usize) -> Result<(), String> {
+        let unit = self.units.get(index).ok_or("Unknown playback sentence")?;
+        let mut total = self
+            .reserved_samples
+            .lock()
+            .map_err(|_| "Playback sample budget unavailable")?;
+        let next = total
+            .checked_add(samples)
+            .filter(|&n| n <= super::MAX_AUDIO)
+            .ok_or("Combined sentence audio exceeds the playback memory budget")?;
+        unit.stream_samples
+            .set(samples)
+            .map_err(|_| "Sentence stream was initialized twice")?;
+        *total = next;
+        drop(total);
+        self.notify();
+        Ok(())
+    }
     fn sample_range(&self, index: usize) -> std::ops::Range<usize> {
         let unit = &self.plan.units[index];
-        let samples = (unit.duration * f64::from(SAMPLE_RATE)).round() as usize;
+        let storage = &self.units[index];
+        let samples = if let Some(pcm) = storage.pcm.get() {
+            pcm.start + pcm.samples.len()
+        } else {
+            storage
+                .stream_samples
+                .get()
+                .copied()
+                .unwrap_or_else(|| (unit.duration * f64::from(SAMPLE_RATE)).round() as usize)
+        };
         unit.sample_start..unit.sample_start.saturating_add(samples)
     }
     fn overlaps(&self, index: usize, other: usize) -> bool {
@@ -289,15 +329,13 @@ impl Playback {
         Some(index)
     }
     pub(super) fn append(&self, index: usize, start: usize, samples: &[f32]) -> Result<(), String> {
-        let planned = self
-            .plan
-            .units
-            .get(index)
-            .ok_or("Sentence PCM disagrees with its prepared playback plan")?;
-        let unit = &self.units[index];
-        let expected = (planned.duration * f64::from(SAMPLE_RATE)).round() as usize;
+        let unit = self.units.get(index).ok_or("Unknown playback sentence")?;
+        let expected = *unit
+            .stream_samples
+            .get()
+            .ok_or("Sentence stream has no sample count")?;
         if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err("Sentence PCM disagrees with its prepared playback plan".into());
+            return Err("Sentence stream contains non-finite audio".into());
         }
         if self.cancelled() {
             return Ok(());
@@ -315,10 +353,21 @@ impl Playback {
                 .checked_add(samples.len())
                 .is_none_or(|end| end > expected)
         {
-            return Err("Sentence PCM disagrees with its prepared playback plan".into());
+            return Err("Sentence PCM packet exceeds the stream or breaks continuity".into());
         }
         if self.cancelled() {
             return Ok(());
+        }
+        let needed = prefix.samples.len() + samples.len();
+        if needed > prefix.samples.capacity() {
+            let capacity = needed
+                .max(prefix.samples.capacity().saturating_mul(2))
+                .min(expected - initial);
+            let extra = capacity - prefix.samples.len();
+            prefix
+                .samples
+                .try_reserve_exact(extra)
+                .map_err(|_| "Cannot reserve sentence audio")?;
         }
         prefix.start = Some(initial);
         prefix.samples.extend_from_slice(samples);
@@ -329,17 +378,18 @@ impl Playback {
         Ok(())
     }
     pub(super) fn complete(&self, index: usize, pcm: PcmRange) -> Result<(), String> {
-        let planned = self
-            .plan
-            .units
-            .get(index)
-            .ok_or("Sentence PCM disagrees with its prepared playback plan")?;
-        let unit = &self.units[index];
-        let expected = (planned.duration * f64::from(SAMPLE_RATE)).round() as usize;
-        if pcm.start.checked_add(pcm.samples.len()) != Some(expected)
-            || pcm.samples.iter().any(|sample| !sample.is_finite())
-        {
-            return Err("Sentence PCM disagrees with its prepared playback plan".into());
+        let unit = self.units.get(index).ok_or("Unknown playback sentence")?;
+        let expected = *unit
+            .stream_samples
+            .get()
+            .ok_or("Sentence stream has no sample count")?;
+        let actual = pcm
+            .start
+            .checked_add(pcm.samples.len())
+            .filter(|&end| end <= expected)
+            .ok_or("Sentence PCM exceeds its stream length")?;
+        if pcm.samples.iter().any(|sample| !sample.is_finite()) {
+            return Err("Sentence stream contains non-finite audio".into());
         }
         if self.cancelled() {
             return Ok(());
@@ -366,6 +416,13 @@ impl Playback {
             .map_err(|_| "Sentence PCM was published twice")?;
         *prefix = Prefix::default();
         drop(prefix);
+        if actual < expected {
+            let mut total = self
+                .reserved_samples
+                .lock()
+                .map_err(|_| "Playback sample budget unavailable")?;
+            *total -= expected - actual;
+        }
         unit.state.store(3, Ordering::Release);
         let mut queue = self
             .queue
@@ -407,21 +464,27 @@ impl Playback {
         self.demand(start, end.saturating_add(SAMPLE_RATE as usize));
         let mut output = vec![0.0; end - start];
         for (index, unit) in self.plan.units.iter().enumerate() {
-            let length = (unit.duration * f64::from(SAMPLE_RATE)).round() as usize;
             let first = start.max(unit.sample_start);
-            let last = end.min(unit.sample_start.saturating_add(length));
+            let last = end.min(self.sample_range(index).end);
             if first >= last {
                 continue;
             }
-            let mut mix = |pcm_start: usize, pcm: &[f32]| -> Result<bool, String> {
+            let mut mix = |pcm_start: usize, pcm: &[f32], finished: bool| -> Result<bool, String> {
                 let Some(from) = (first - unit.sample_start).checked_sub(pcm_start) else {
-                    return Ok(false);
+                    return Err("Playback seek is outside the available sentence audio".into());
                 };
-                let Some(input) = pcm.get(from..from + (last - first)) else {
+                let available = pcm.len().saturating_sub(from);
+                let required = last - first;
+                if !finished && available < required {
                     return Ok(false);
-                };
-                for (destination, source) in
-                    output[first - start..last - start].iter_mut().zip(input)
+                }
+                let count = available.min(required);
+                if count == 0 {
+                    return Ok(true);
+                }
+                for (destination, source) in output[first - start..][..count]
+                    .iter_mut()
+                    .zip(&pcm[from..][..count])
                 {
                     *destination += *source;
                     if !destination.is_finite() {
@@ -432,7 +495,7 @@ impl Playback {
             };
             let storage = &self.units[index];
             let ready = if let Some(pcm) = storage.pcm.get() {
-                mix(pcm.start, &pcm.samples)?
+                mix(pcm.start, &pcm.samples, true)?
             } else {
                 let prefix = storage
                     .prefix
@@ -440,9 +503,11 @@ impl Playback {
                     .map_err(|_| "Sentence PCM prefix unavailable")?;
                 if let Some(pcm) = storage.pcm.get() {
                     drop(prefix);
-                    mix(pcm.start, &pcm.samples)?
+                    mix(pcm.start, &pcm.samples, true)?
                 } else if let Some(start) = prefix.start {
-                    mix(start, &prefix.samples)?
+                    let threshold =
+                        (storage.stream_samples.get().copied().unwrap_or(0) / 4).min(128);
+                    start + prefix.samples.len() >= threshold && mix(start, &prefix.samples, false)?
                 } else {
                     false
                 }

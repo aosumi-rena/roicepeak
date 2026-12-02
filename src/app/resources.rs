@@ -1,4 +1,3 @@
-//! ROICEPEAK resource locations and narrator preferences.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -110,7 +109,6 @@ impl Locations {
         Self::read(path)
     }
 
-    /// Read an explicit resource configuration without changing saved preferences.
     pub fn read(path: &Path) -> Result<Self, String> {
         let path = fs::canonicalize(path).map_err(|error| error.to_string())?;
         let mut bytes = Vec::new();

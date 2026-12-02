@@ -1,9 +1,14 @@
 #[path = "replacement_menu.rs"]
 mod replacement_menu;
 use crate::app::style::text_button as button;
-use crate::app::{catalog::Catalog, document::Project, editor::EditorApp, style};
+use crate::app::{
+    catalog::Catalog,
+    document::{Project, VoiceRef, VoiceVersion},
+    editor::EditorApp,
+    style,
+};
 use eframe::egui::{self, Color32, Rect, Sense, Vec2};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 struct Choice {
     identity: String,
@@ -12,8 +17,24 @@ struct Choice {
 }
 
 pub(crate) struct State {
+    mode: Mode,
     rows: Vec<Choice>,
     scroll_started: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Manual,
+    Missing,
+    Versions,
+}
+
+fn installed_latest(reference: &VoiceRef, catalog: &Catalog) -> Option<VoiceRef> {
+    if reference.version == VoiceVersion::Latest || catalog.voice(reference).is_some() {
+        return None;
+    }
+    let latest = VoiceRef::latest(&reference.identity, &reference.language);
+    catalog.voice(&latest).map(|_| latest)
 }
 
 impl State {
@@ -21,20 +42,47 @@ impl State {
         if catalog.voices.is_empty() {
             return Err("No voice resources are configured".into());
         }
-        let mut seen = BTreeSet::new();
-        let mut rows = Vec::new();
+        Ok(Self::choices(project, catalog, Mode::Manual))
+    }
+
+    pub(crate) fn on_open(project: &Project, catalog: &Catalog) -> Option<Self> {
+        let missing = Self::choices(project, catalog, Mode::Missing);
+        if missing.rows.is_empty() {
+            Self::missing_versions(project, catalog)
+        } else {
+            Some(missing)
+        }
+    }
+
+    fn missing_versions(project: &Project, catalog: &Catalog) -> Option<Self> {
+        project
+            .blocks
+            .iter()
+            .any(|block| installed_latest(&block.narrator, catalog).is_some())
+            .then(|| Self {
+                mode: Mode::Versions,
+                rows: Vec::new(),
+                scroll_started: false,
+            })
+    }
+
+    fn choices(project: &Project, catalog: &Catalog, mode: Mode) -> Self {
+        let mut positions = BTreeMap::<&str, usize>::new();
+        let mut rows = Vec::<Choice>::new();
         for block in &project.blocks {
-            if seen.insert(block.narrator.identity.clone()) {
-                let original = catalog
-                    .voice(&block.narrator)
-                    .or_else(|| {
-                        catalog
-                            .voices
-                            .iter()
-                            .find(|voice| voice.collection_name == block.narrator.identity)
-                    })
-                    .map(|voice| voice.key.clone())
-                    .unwrap_or_default();
+            if mode == Mode::Missing && catalog.identity_source(&block.narrator.identity).is_some()
+            {
+                continue;
+            }
+            let voice = catalog.voice(&block.narrator);
+            if let Some(&index) = positions.get(block.narrator.identity.as_str()) {
+                if voice.is_none() {
+                    rows[index].original.clear();
+                    rows[index].target.clear();
+                }
+            } else {
+                positions.insert(&block.narrator.identity, rows.len());
+                let original = voice.map(|voice| voice.key.clone()).unwrap_or_default();
                 rows.push(Choice {
                     identity: block.narrator.identity.clone(),
                     original: original.clone(),
@@ -42,20 +90,32 @@ impl State {
                 });
             }
         }
-        Ok(Self {
+        Self {
+            mode,
             rows,
             scroll_started: false,
-        })
+        }
     }
 
     fn apply(&self, project: &mut Project, catalog: &Catalog) -> Result<(), String> {
         let mut changes = Vec::new();
         for (index, block) in project.blocks.iter().enumerate() {
-            let row = self
+            if self.mode == Mode::Versions {
+                if let Some(latest) = installed_latest(&block.narrator, catalog) {
+                    changes.push((index, latest));
+                }
+                continue;
+            }
+            let Some(row) = self
                 .rows
                 .iter()
                 .find(|row| row.identity == block.narrator.identity)
-                .ok_or("Project narrators changed while replacement was open")?;
+            else {
+                if self.mode == Mode::Missing {
+                    continue;
+                }
+                return Err("Project narrators changed while replacement was open".into());
+            };
             let key = if row.target == row.original {
                 block.narrator.clone()
             } else {
@@ -89,7 +149,16 @@ impl EditorApp {
             }
         };
         let list_height = (state.rows.len() as f32 * 84.0 - 8.0).clamp(0.0, 160.0);
-        let height = list_height + 185.0;
+        let message_height = if state.mode == Mode::Manual {
+            0.0
+        } else {
+            48.0
+        };
+        let height = if state.mode == Mode::Versions {
+            174.0
+        } else {
+            list_height + message_height + 185.0
+        };
         let mut apply = false;
         let mut cancel = !egui::Popup::is_any_open(ctx)
             && ctx.input(|input| input.key_pressed(egui::Key::Escape));
@@ -103,28 +172,41 @@ impl EditorApp {
                 style::label(
                     ui,
                     at(24.0, 24.0, 547.0, 24.0).left_center(),
-                    self.tr("ボイスの置換", "Replace Voices"),
+                    match state.mode {
+                        Mode::Manual => self.tr("ボイスの置換", "Replace Voices"),
+                        Mode::Missing => self.tr("ボイスが見つかりません","Missing Voices"),
+                        Mode::Versions => self.tr("ボイスのバージョンが見つかりません","Missing Voice Versions"),
+                    },
                     23.04 / 1.48,
                     Color32::from_rgb(71, 78, 132),
                 );
+                if state.mode != Mode::Manual {
+                    let message = if state.mode == Mode::Missing {
+                        self.tr("以下のボイスが見つかりませんでした。 このダイアログで置き換えることができます。","The following voices could not be found on your system. You can replace them here.")
+                    } else {
+                        self.tr("未インストールのボイスバージョンが利用されています。最新のボイスに置換しますか？","This project uses versions of voices that are not installed. Would you like to replace them with the latest version?")
+                    };
+                    ui.put(at(24.0, 55.0, 547.0, message_height), egui::Label::new(egui::RichText::new(message).font(style::font(20.88 / 1.48)).color(style::TEXT)).wrap());
+                }
+                if state.mode != Mode::Versions {
                 style::label(
                     ui,
-                    at(24.0, 68.0, 274.0, 25.0).left_center(),
+                    at(24.0, 68.0 + message_height, 274.0, 25.0).left_center(),
                     self.tr("現在のボイス", "Current Voice"),
                     20.88 / 1.48,
                     style::TEXT,
                 );
                 style::label(
                     ui,
-                    at(298.0, 68.0, 273.0, 25.0).left_center(),
+                    at(298.0, 68.0 + message_height, 273.0, 25.0).left_center(),
                     self.tr("置換", "Replacement"),
                     20.88 / 1.48,
                     style::TEXT,
                 );
                 ui.scope_builder(
-                    egui::UiBuilder::new().max_rect(at(24.0, 101.0, 547.0, list_height)),
+                    egui::UiBuilder::new().max_rect(at(24.0, 101.0 + message_height, 547.0, list_height)),
                     |ui| {
-                        let viewport = at(24.0, 101.0, 547.0, list_height);
+                        let viewport = at(24.0, 101.0 + message_height, 547.0, list_height);
                         let extent = (state.rows.len() as f32 * 84.0 - 8.0).max(0.0);
                         let reset = !state.scroll_started;
                         state.scroll_started = true;
@@ -153,6 +235,7 @@ impl EditorApp {
                                             Vec2::new(96.0, 60.0),
                                         ),
                                         &row.original,
+                                        &row.identity,
                                         0.4,
                                     );
                                     ui.painter().text(
@@ -205,6 +288,7 @@ impl EditorApp {
                                             Vec2::new(157.0, 56.0),
                                         ),
                                         &row.target,
+                                        &row.identity,
                                         0.7,
                                     );
                                     caret(ui, target.min + Vec2::new(241.0, 29.0));
@@ -214,6 +298,7 @@ impl EditorApp {
                         );
                     },
                 );
+                }
                 if button(
                     ui,
                     at(363.0, height - 56.0, 100.0, 32.0),
@@ -240,8 +325,15 @@ impl EditorApp {
         if apply {
             if let Err(error) = state.apply(&mut self.project, &self.catalog) {
                 self.error = Some(error);
+                self.voice_replacement = Some(state);
+                return;
             }
-        } else if !cancel {
+        }
+        if apply || cancel {
+            if state.mode == Mode::Missing {
+                self.voice_replacement = State::missing_versions(&self.project, &self.catalog);
+            }
+        } else {
             self.voice_replacement = Some(state);
         }
     }
@@ -252,16 +344,16 @@ impl EditorApp {
         avatar: Rect,
         label: Rect,
         key: &str,
+        identity: &str,
         min_scale: f32,
     ) {
         self.paint_instance_avatar(ui, key, avatar);
-        fitted_name(
-            ui,
-            label,
-            &self.instance_name(key),
-            self.instance_color(key),
-            min_scale,
-        );
+        let name = if key.is_empty() && !identity.is_empty() {
+            identity.to_owned()
+        } else {
+            self.instance_name(key)
+        };
+        fitted_name(ui, label, &name, self.instance_color(key), min_scale);
     }
 
     fn replacement_choices(

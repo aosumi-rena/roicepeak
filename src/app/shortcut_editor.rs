@@ -1,4 +1,3 @@
-//! Shortcut dispatch and independent binding editor.
 use crate::app::{
     editor::EditorApp,
     shortcuts::{Chord, Command},
@@ -105,7 +104,6 @@ impl EditorApp {
                 self.command(command, ctx);
                 return;
             }
-            // Other fields retain their local editing commands.
             if ctx.egui_wants_keyboard_input()
                 && !ctx.memory(|memory| memory.has_focus(crate::app::script_view::focus_id()))
                 && (matches!(

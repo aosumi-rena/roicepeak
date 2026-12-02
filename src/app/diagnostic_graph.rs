@@ -1,4 +1,3 @@
-//! Explicit bounded graph inference with production DNNI and RMAT codecs.
 use roicepeak::{
     dnni,
     graph::{Budget, Graph},
@@ -61,7 +60,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
     if args.len() != 3 {
         return Err("Usage: --inspect-graph MODEL INPUT.rmat NEW_OUTPUT.rmat".into());
     }
-    // The bounded controller assigns its Job before providing this fixed barrier.
     let mut barrier = Vec::new();
     std::io::stdin()
         .lock()
@@ -69,7 +67,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         .read_to_end(&mut barrier)
         .map_err(|error| error.to_string())?;
     if barrier != b"RGRAPH1\0" {
-        return Err("Graph diagnostic requires the fixed controller stdin barrier".into());
+        return Err("Expected an RGRAPH1 header on standard input".into());
     }
     let output_path = Path::new(&args[2]);
     if output_path.exists() {
@@ -117,8 +115,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
             "retained_graph_bytes":graph.estimated_bytes(),
             "remaining_multiply_adds":budget.multiply_adds,
             "remaining_output_elements":budget.output_elements,
-            "default_activation_arithmetic":arithmetic,"avx":avx,"fma":fma,
-            "native_parity_qualified":false})
+            "default_activation_arithmetic":arithmetic,"avx":avx,"fma":fma})
     );
     Ok(())
 }

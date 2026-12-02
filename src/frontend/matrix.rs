@@ -35,7 +35,6 @@ impl Matrix {
             .map(|(&a, &b)| f64::from(a * b))
             .sum::<f64>() as f32;
         let rounded = dot.round_ties_even();
-        // Avoid saturating casts and leave headroom for checked path additions.
         if !rounded.is_finite() || rounded.abs() > 1_000_000_000_000.0 {
             return Err(invalid("nonfinite or excessive connection cost"));
         }

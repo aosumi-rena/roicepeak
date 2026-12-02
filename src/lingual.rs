@@ -1,4 +1,3 @@
-//! Learned phoneme/language embeddings with explicit one-hot linguistic input.
 use crate::{
     Result,
     dnni::Node,
@@ -33,7 +32,6 @@ impl Lingual {
             projection: Graph::compile(&n.children[2])?,
         })
     }
-    /// Input columns: phone ID, language ID, then the model's feature channels.
     pub fn run(&self, input: &Tensor, budget: &mut Budget) -> Result<Tensor> {
         if input.cols() != self.feature_channels + 2 {
             return Err(invalid("lingual input width"));

@@ -1,4 +1,3 @@
-//! Snapshot-based export with independent block synthesis and cancellable file work.
 #[path = "export_audio.rs"]
 mod audio;
 #[path = "export_dialog.rs"]
@@ -371,7 +370,6 @@ fn execute(
     )
 }
 
-/// The same export backend without a GUI chooser, for an explicitly selected directory.
 pub fn write_to_directory(
     request: render::Request,
     scope: Scope,
@@ -549,7 +547,6 @@ fn execute_at(
                     }
                     if let Some(rendered) = worker.poll() {
                         let rendered = rendered?;
-                        // Publication follows the reporter's final validity check.
                         if observer.invalidated() && determinate {
                             determinate = false;
                             progress(

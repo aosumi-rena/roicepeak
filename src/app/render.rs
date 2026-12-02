@@ -1,4 +1,3 @@
-//! Independent background text synthesis from explicit owner-selected resources.
 mod cache;
 mod config;
 mod edits;
@@ -24,6 +23,7 @@ use std::sync::{
 use std::time::Instant;
 pub use streaming::Playback;
 pub const SAMPLE_RATE: u32 = 48_000;
+pub(crate) const STALE_VOICE: &str = "Voice resources changed";
 const MAX_AUDIO: usize = SAMPLE_RATE as usize * 60 * 10;
 #[derive(Clone)]
 pub struct Request {
@@ -46,7 +46,6 @@ pub struct Rendered {
     pub(crate) user_dictionary: crate::app::dictionary::Snapshot,
     pub profile: RenderProfile,
 }
-/// Phone/timing metadata only. Preparation never supplies or implies PCM.
 pub struct PreparedProject {
     pub(crate) config: Config,
     pub source: Project,
@@ -68,15 +67,15 @@ impl PreparedProject {
             && self.user_dictionary.same(dictionary)
     }
 }
-/// Original sentence address and placement.
 #[derive(Clone)]
 pub struct PreparedSentence {
     pub block: u64,
     pub sentence: crate::app::sentences::SentenceRef,
+    input_words: Vec<crate::app::document::WordState>,
+    input_ssml: Option<crate::app::document::ssml::Pending>,
     pub start: f64,
     pub duration: f64,
     pub sample_start: usize,
-    /// Indices into the corresponding block's segments.
     pub segment_range: std::ops::Range<usize>,
     model_stamp: Vec<cache::Stamp>,
     dictionary_stamp: Vec<cache::Stamp>,
@@ -89,7 +88,6 @@ pub struct RenderedBlock {
     pub sentences: Vec<crate::app::document::SentenceState>,
     pub timing: Vec<SentenceTiming>,
 }
-/// Transient controlled query timing; it is never serialized into the project.
 #[derive(Clone)]
 pub struct PhoneTiming {
     pub reference: [usize; 5],

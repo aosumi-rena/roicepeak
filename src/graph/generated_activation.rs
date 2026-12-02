@@ -66,7 +66,6 @@ impl GeneratedActivation {
 }
 
 impl GeneratedActivation {
-    /// Caller budgets a complete activation pass before allocating workspaces.
     pub(crate) fn apply_in_place(&self, values: &mut [f32]) -> Result<()> {
         #[cfg(target_arch = "x86_64")]
         {

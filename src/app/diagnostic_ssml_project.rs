@@ -224,7 +224,7 @@ pub(super) fn parse(args: &[OsString]) -> Result<(), String> {
                 })).collect::<Vec<_>>(),
             }))
         }),
-        "production SSML parse inspection; no project serialization, catalog or inference",
+        "SSML import",
     )
 }
 
@@ -244,6 +244,6 @@ pub(super) fn annotations(args: &[OsString]) -> Result<(), String> {
             budget.words(&case.words)?;
             Ok(case.words)
         }),
-        "raw word state through production annotation consumer; no canonical project validity claim",
+        "phoneme annotations",
     )
 }

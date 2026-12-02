@@ -1,4 +1,3 @@
-//! Optional operator wall-time accounting on the inference control thread.
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -47,7 +46,6 @@ thread_local! {
     static ACTIVE: RefCell<Option<Collector>> = const { RefCell::new(None) };
 }
 
-/// Restore the surrounding collector on return or panic.
 pub fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<OperatorTiming>) {
     struct Restore {
         previous: Option<Collector>,
@@ -82,7 +80,6 @@ pub fn capture<T>(run: impl FnOnce() -> T) -> (T, Vec<OperatorTiming>) {
 
 pub(super) struct Span {
     depth: usize,
-    // A span belongs to the control thread's collector, never a worker row task.
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -117,7 +114,6 @@ pub(super) fn enter(
 }
 
 impl Span {
-    /// Finalize the budget on both Result paths; failed calls have no output.
     pub(super) fn finish(self, output: Option<(usize, usize)>, remaining_macs: usize) {
         ACTIVE.with(|active| {
             if let Some(frame) = active

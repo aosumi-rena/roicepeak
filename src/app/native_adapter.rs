@@ -1,4 +1,3 @@
-//! Staged typed native data; conversion into editor units is a separate transaction.
 #[path = "native_adapter_fields.rs"]
 pub(crate) mod fields;
 #[path = "native_adapter_manual.rs"]
@@ -216,7 +215,6 @@ impl NativeDocumentDraft {
                     .pair()
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            // Preserve raw pairs; no repair of stale native ranges is implicit.
             blocks.push(NativeBlockDraft {
                 voice,
                 offset_mode,
@@ -235,7 +233,6 @@ impl NativeDocumentDraft {
         })
     }
 
-    /// A narrow native-tree edit, not an own-project serialization shortcut.
     pub fn overlay_manual(
         &self,
         block: usize,

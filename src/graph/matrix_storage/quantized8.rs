@@ -29,7 +29,6 @@ impl QuantizedMatrix {
         if !(-23..=30).contains(&field) {
             return Err(invalid("unsupported quantized matrix scale domain"));
         }
-        // These power-of-two scale factors are exact in the accepted range.
         let input_scale = f32::from_bits(((127 + field) as u32) << 23);
         let inverse_scale = f32::from_bits(((127 - field) as u32) << 23);
         let outputs = u32_at(p, 12)? as usize;

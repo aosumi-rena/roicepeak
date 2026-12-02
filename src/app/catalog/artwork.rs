@@ -1,4 +1,3 @@
-//! Declared public portrait artwork, resolved only when its expression is selected.
 use super::{Portrait, resolve};
 use serde::Deserialize;
 use std::{
@@ -50,7 +49,6 @@ impl PortraitSources {
             #[serde(default)]
             assets: BTreeMap<String, String>,
         }
-        // Share encoded artwork across emotions.
         let description: Description =
             serde_json::from_slice(&self.metadata).map_err(|error| error.to_string())?;
         let root = resolve::Root::plain(self.directory.clone());

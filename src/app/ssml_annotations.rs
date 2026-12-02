@@ -1,4 +1,3 @@
-//! Pending source-bound SSML phoneme annotations.
 use super::{
     Block, WordState,
     state::{DurationState, MoraState, PhoneState},
@@ -37,7 +36,6 @@ pub(crate) struct Unassigned {
     pub groups: Vec<Range<usize>>,
 }
 
-// Require the field even when the annotation queue is absent.
 pub(crate) fn required<'de, D>(deserializer: D) -> Result<Option<Pending>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -54,10 +52,10 @@ pub(crate) fn from_reading(
         .map(|m| MoraState {
             reading: m.syllable.reading,
             code: m.syllable.code,
+            reading_accent: None,
             prediction_eligible: m.prediction_eligible,
             accent_edited: m.accent_edited,
             intonation_delta: 0.0,
-            // Classify Japanese pronunciation independently of the target word.
             phones: m
                 .syllable
                 .phones
@@ -120,7 +118,6 @@ impl Pending {
     }
 }
 
-/// Assign an ordered flush queue using the original sentence UTF-8 bytes.
 pub(crate) fn assign(block: &mut Block, chunks: Vec<Unassigned>) -> Result<usize, String> {
     if chunks.len() > MAX_ANNOTATIONS {
         return Err("SSML annotation count limit".into());
@@ -161,11 +158,9 @@ pub(crate) fn assign(block: &mut Block, chunks: Vec<Unassigned>) -> Result<usize
             Some(pending)
         };
     }
-    // Native flush destroys annotations that could not be matched to a sentence.
     Ok(queue.len())
 }
 
-/// Apply to raw word order, retaining word surfaces, language, POS and positions.
 pub(crate) fn apply(
     pending: &Pending,
     positions: &WordPositions,

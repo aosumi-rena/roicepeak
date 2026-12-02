@@ -1,5 +1,3 @@
-//! Scalar rational sigmoid with fixed evaluation order.
-
 pub fn sigmoid(x: f32) -> f32 {
     const N: [u32; 11] = [
         0x43040000, 0x46061000, 0x48aff500, 0x4b24f5b0, 0x4d66f190, 0x4f7560a9, 0x51452dac,
@@ -17,7 +15,6 @@ pub fn sigmoid(x: f32) -> f32 {
     for c in &D[2..] {
         d = d * z + f32::from_bits(*c);
     }
-    // Match the explicit comparison clamp, including NaN -> 0.
     let q = n / d;
     let q = if q > 0.0 { q } else { 0.0 };
     if q < 1.0 { q } else { 1.0 }

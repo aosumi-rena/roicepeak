@@ -1,4 +1,3 @@
-//! Editor command bindings and focus-aware dispatch.
 use serde::{Deserialize, Serialize};
 #[path = "shortcut_key.rs"]
 mod key;
@@ -91,7 +90,6 @@ impl Command {
         }
     }
 
-    /// Reference menu command identifier.
     pub fn native_id(self) -> Option<u32> {
         Some(match self {
             Self::NewProject => 0x102,

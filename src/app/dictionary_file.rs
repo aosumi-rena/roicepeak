@@ -34,7 +34,6 @@ fn decode_text(bytes: &[u8]) -> Result<String, String> {
     if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
         let big_endian = bytes[0] == 0xfe;
         let payload = &bytes[2..];
-        // Only complete UTF-16 code units are decoded.
         let complete = payload.len() & !1usize;
         let units = payload[..complete].chunks_exact(2).map(|p| {
             if big_endian {
@@ -113,7 +112,6 @@ pub(super) fn write(path: &Path, entries: &[Entry]) -> Result<(), String> {
 }
 
 fn identity(entry: &Entry) -> (i32, usize, &str) {
-    // Opaque rows retain their partially decoded fields, including language zero.
     (0, entry.part_of_speech, entry.word.as_str())
 }
 

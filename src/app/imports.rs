@@ -1,4 +1,3 @@
-//! Bounded script and subtitle imports.
 mod csv;
 mod srt;
 mod srt_project;
@@ -31,7 +30,6 @@ pub struct Batch {
     pub warnings: Vec<String>,
 }
 
-/// Use caller-supplied narrator names and presets without implicit substitution.
 #[derive(Default)]
 pub struct CsvCatalog {
     pub narrators: BTreeSet<String>,
@@ -76,7 +74,6 @@ pub fn parse_csv(text: &str, catalog: &CsvCatalog) -> Result<Batch, String> {
     csv::parse(text, catalog)
 }
 
-/// Append in source order, validating timed records before changing the project.
 pub fn append(
     project: &Project,
     batch: Batch,
@@ -163,7 +160,6 @@ pub(super) fn check(text: &str) -> Result<(), String> {
 pub(super) fn lines(text: &str) -> Result<Vec<&str>, String> {
     check(text)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    // Bound line bookkeeping as well as file bytes.
     if text.bytes().filter(|&b| b == b'\n').take(100_001).count() > 100_000 {
         return Err("Import exceeds 100000 lines".into());
     }

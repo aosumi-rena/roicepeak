@@ -1,4 +1,3 @@
-//! Kana readings embedded in SSML phoneme annotations.
 use super::reading::{normalize_char, symbols, vowel};
 use crate::{
     Result, invalid,

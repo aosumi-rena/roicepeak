@@ -1,4 +1,3 @@
-//! Portrait gestures, retained transforms and native context actions.
 #[path = "portrait_view_input.rs"]
 mod input;
 #[path = "portrait_view_math.rs"]

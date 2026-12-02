@@ -1,4 +1,3 @@
-//! Prepare reusable sentence queries before audio synthesis.
 use super::{Edits, Parameters, Render, RenderTimings, Synthesizer};
 use crate::{
     Result,
@@ -13,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Prepared query belonging to its compiled models.
 pub struct PreparedQuery {
     pub(super) identity: Arc<()>,
     pub(super) encoded: Encoded,
@@ -45,12 +43,10 @@ impl PreparedQuery {
     pub fn prediction_mask(&self) -> Option<&[bool]> {
         self.prediction_mask.as_deref()
     }
-    /// Preparation timings contain no controls, acoustic or vocoder work.
     pub fn timings(&self) -> Option<&RenderTimings> {
         self.timings.as_ref()
     }
 
-    /// Retained query charge including inline storage; model owners use heap-only charges.
     pub fn estimated_bytes(&self) -> usize {
         use crate::memory as m;
         m::sum([
@@ -89,7 +85,6 @@ impl PreparedQuery {
     }
 }
 impl Synthesizer {
-    /// Prepare encoding, language, style and prosody without sampling acoustic noise or PCM.
     pub fn prepare_edited(
         &self,
         tokens: &[Token],
@@ -108,7 +103,6 @@ impl Synthesizer {
     ) -> Result<PreparedQuery> {
         self.prepare_query_impl(tokens, weights, edits, budget, true)
     }
-    /// Apply current scalar/curve/seed edits and generate audio from an immutable query.
     pub fn render_prepared(
         &self,
         prepared: &PreparedQuery,
@@ -119,7 +113,6 @@ impl Synthesizer {
         let scalars = self.validate_parameters(params, edits)?;
         self.render_prepared_impl(prepared, params, edits, budget, false, scalars, 0, None)
     }
-    /// Timings here describe newly performed controls/acoustic/vocoder work only.
     pub fn render_prepared_profiled(
         &self,
         prepared: &PreparedQuery,
@@ -163,7 +156,6 @@ impl Synthesizer {
         Some(frames * crate::vocoder::HOP)
     }
 
-    /// Stream playback and report the first available sample in the sentence.
     pub fn render_prepared_profiled_streamed_at(
         &self,
         prepared: &PreparedQuery,
@@ -213,7 +205,6 @@ impl Synthesizer {
         )?;
         Ok((first_sample, render))
     }
-    /// Apply current UI scalar/curve edits to query durations/intonation without audio inference.
     pub fn controls_prepared(
         &self,
         prepared: &PreparedQuery,

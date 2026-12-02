@@ -1,4 +1,3 @@
-//! Bounded diagnostics for ROICEPEAK's own worker; no source text is logged.
 use super::Request;
 use roicepeak::{
     Result as CoreResult,
@@ -308,10 +307,8 @@ impl Ledger {
         self.persist();
     }
 
-    /// Install lifecycle state without serializing or touching the filesystem.
     pub(super) fn record_memory(&mut self, profile: &RenderProfile) {
         let mut profile = profile.clone();
-        // Keep device timing already attached to this generation.
         let attached_output = self
             .recent_renders
             .iter()
@@ -405,7 +402,6 @@ impl Ledger {
     }
 
     fn output_timing(&mut self, timing: crate::app::audio::OutputTimings) -> bool {
-        // Generation zero is an unassociated device/settings load, not a render.
         if timing.generation == 0 {
             return false;
         }
@@ -427,7 +423,6 @@ impl Ledger {
                 attached = true;
             }
         }
-        // Retain generation identity even after its render profile is evicted.
         if let Some(previous) = self
             .output_loads
             .iter_mut()
@@ -472,7 +467,6 @@ impl Ledger {
             if bytes.len() <= MAX_REPORT_BYTES {
                 break bytes;
             }
-            // Keep the current worker reports intact; trim oldest history first.
             if !self.recent_renders.is_empty() {
                 self.recent_renders.remove(0);
             } else if !self.output_loads.is_empty() {
@@ -480,7 +474,6 @@ impl Ledger {
             } else if !self.events.is_empty() {
                 self.events.remove(0);
             } else {
-                // Truncate the largest report rows to enforce the size cap.
                 let candidate = [
                     &mut self.latest,
                     &mut self.latest_render,
@@ -498,7 +491,6 @@ impl Ledger {
                 }
             }
         };
-        // Overwrite one fixed report; diagnostic I/O never fails synthesis.
         if fs::create_dir_all(path.parent().unwrap()).is_ok() {
             let _ = fs::write(path, bytes);
         }
@@ -506,7 +498,6 @@ impl Ledger {
 }
 
 impl super::Worker {
-    /// Persist delivery updates on the control thread.
     pub fn record_output_timing(&self, timing: crate::app::audio::OutputTimings) -> bool {
         self.shared
             .diagnostics

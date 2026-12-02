@@ -1,4 +1,3 @@
-//! Worker-local immutable query cache. This module never generates acoustic noise or PCM.
 use super::{
     RenderProfile, Request, VoiceBinding,
     cache::{Cache, CachedVoice, Stamp},
@@ -100,7 +99,6 @@ impl Cache {
             .fold(0usize, |total, entry| total.saturating_add(entry.bytes()));
         while self.queries.len() >= MAX_QUERIES || retained.saturating_add(bytes) > MAX_QUERY_BYTES
         {
-            // Keep cached queries for the remaining sentences of a prepared render.
             if keep_prepared_queries {
                 return;
             }

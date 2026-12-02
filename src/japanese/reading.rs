@@ -1,4 +1,3 @@
-//! Inline pronunciation editing uses kana, without sentence normalization.
 use crate::{
     Result, invalid,
     phonemes::{NONE, Phone, Syllable},
@@ -66,7 +65,6 @@ pub fn edit_reading(text: &str) -> Result<Vec<Syllable>> {
         .collect())
 }
 
-/// Retains normalized text separately from its expanded mora readings.
 pub fn normalize_edit_reading(text: &str) -> Result<(String, Vec<Syllable>)> {
     if text.len() > 1_048_576 || text.contains('\0') {
         return Err(invalid("Inline reading byte or NUL budget"));

@@ -1,4 +1,3 @@
-//! Acoustic stages on caller-supplied phoneme features and durations.
 mod refinement;
 mod spectral_filter;
 
@@ -100,7 +99,6 @@ impl LegacyAcoustic {
             frame_period,
         })
     }
-    /// Controls: intonation, nucleus flag (0/1), whole duration in 5-ms frames.
     pub fn run(
         &self,
         features: &Tensor,

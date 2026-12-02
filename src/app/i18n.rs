@@ -1,6 +1,5 @@
-//! ROICEPEAK locale catalog. Native translations remain an optional local pack.
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, collections::BTreeMap, io::Read, sync::OnceLock};
+use std::{borrow::Cow, collections::BTreeMap, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Locale {
@@ -83,116 +82,12 @@ struct Catalog {
     locales: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-#[derive(Deserialize)]
-struct NativePair {
-    key: String,
-    text: String,
-}
-
-#[derive(Default)]
-struct NativeCatalog {
-    pairs: usize,
-    exact: BTreeMap<String, String>,
-    translated: BTreeMap<String, String>,
-}
-
-static CATALOG: OnceLock<Catalog> = OnceLock::new();
-static NATIVE: OnceLock<NativeCatalog> = OnceLock::new();
-static NATIVE_JAPANESE: OnceLock<NativeCatalog> = OnceLock::new();
-static NATIVE_ENGLISH: OnceLock<NativeCatalog> = OnceLock::new();
-
 fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
         serde_json::from_str(include_str!("../../assets/locales/catalogue.json"))
             .expect("embedded ROICEPEAK locale catalog")
     })
-}
-
-fn canonical(key: &str) -> String {
-    key.trim().trim_end_matches(['.', '…']).to_lowercase()
-}
-
-fn load_native(filename: &str) -> NativeCatalog {
-    let load = || -> Option<Vec<NativePair>> {
-        let path = std::env::current_exe()
-            .ok()?
-            .parent()?
-            .join("resources/locales")
-            .join(filename);
-        let mut bytes = Vec::new();
-        std::fs::File::open(path)
-            .ok()?
-            .take(524_289)
-            .read_to_end(&mut bytes)
-            .ok()?;
-        if bytes.len() > 524_288 {
-            return None;
-        }
-        let pairs: Vec<NativePair> = serde_json::from_slice(&bytes).ok()?;
-        (pairs.len() <= 4096
-            && pairs
-                .iter()
-                .all(|pair| pair.key.len() <= 8192 && pair.text.len() <= 8192))
-        .then_some(pairs)
-    };
-    let Some(pairs) = load() else {
-        return NativeCatalog::default();
-    };
-    let pair_count = pairs.len();
-    let exact: BTreeMap<_, _> = pairs
-        .into_iter()
-        .map(|pair| (pair.key, pair.text))
-        .collect();
-    let normalized: BTreeMap<_, _> = exact
-        .iter()
-        .map(|(key, text)| (canonical(key), text))
-        .collect();
-    let mut translated = exact.clone();
-    // Resolve case/ellipsis variants once, never allocate lookup keys per frame.
-    for entries in catalog().locales.values() {
-        for key in entries.keys() {
-            if !translated.contains_key(key) {
-                if let Some(text) = normalized.get(&canonical(key)) {
-                    translated.insert(key.clone(), (*text).clone());
-                }
-            }
-        }
-    }
-    NativeCatalog {
-        pairs: pair_count,
-        exact,
-        translated,
-    }
-}
-fn native() -> &'static NativeCatalog {
-    NATIVE.get_or_init(|| load_native("zh-cn-native.json"))
-}
-fn native_japanese() -> &'static NativeCatalog {
-    NATIVE_JAPANESE.get_or_init(|| load_native("ja-jp-native.json"))
-}
-fn native_english() -> &'static NativeCatalog {
-    NATIVE_ENGLISH.get_or_init(|| load_native("en-us-native.json"))
-}
-/// Resolve narrator display names through the selected locale.
-pub fn narrator_name(locale: Locale, key: &str) -> &str {
-    if locale == Locale::Japanese {
-        return native_japanese().exact.get(key).map_or(key, String::as_str);
-    }
-    if locale == Locale::SimplifiedChinese {
-        if let Some(name) = native().exact.get(key) {
-            return name;
-        }
-    }
-    if locale != Locale::English {
-        if let Some(name) = catalog()
-            .locales
-            .get(locale.key())
-            .and_then(|entries| entries.get(key))
-        {
-            return name;
-        }
-    }
-    native_english().exact.get(key).map_or(key, String::as_str)
 }
 
 pub fn text(locale: Locale, source: &str) -> &str {
@@ -204,18 +99,12 @@ pub fn text(locale: Locale, source: &str) -> &str {
     if locale == Locale::English {
         return key;
     }
-    if locale == Locale::SimplifiedChinese {
-        if let Some(value) = native().translated.get(key) {
-            return value;
-        }
-    }
     data.locales
         .get(locale.key())
         .and_then(|entries| entries.get(key))
         .map_or(key, String::as_str)
 }
 
-/// Translate a completed status/error template without changing inserted values.
 pub fn message(locale: Locale, rendered: &str) -> Cow<'_, str> {
     let exact = text(locale, rendered);
     if exact != rendered {
@@ -258,7 +147,6 @@ pub fn tr<'a>(locale: Locale, japanese: &'a str, english: &'a str) -> &'a str {
     }
 }
 
-/// Insert arguments after translation, retaining their original order.
 pub fn format(locale: Locale, source: &str, arguments: &[&str]) -> String {
     let mut output = String::new();
     let mut pieces = text(locale, source).split("{}");
@@ -276,8 +164,6 @@ pub struct Coverage {
     pub name: &'static str,
     pub catalog_keys: usize,
     pub translated_keys: usize,
-    pub native_pack_pairs: usize,
-    pub native_matched_keys: usize,
 }
 
 pub fn coverage() -> Vec<Coverage> {
@@ -285,26 +171,17 @@ pub fn coverage() -> Vec<Coverage> {
     let keys = &data.locales[Locale::Japanese.key()];
     Locale::ALL
         .into_iter()
-        .map(|locale| {
-            let chinese = locale == Locale::SimplifiedChinese;
-            Coverage {
-                locale: locale.key(),
-                name: locale.name(),
-                catalog_keys: keys.len(),
-                translated_keys: if locale == Locale::English {
-                    keys.len()
-                } else {
-                    data.locales.get(locale.key()).map_or(0, BTreeMap::len)
-                },
-                native_pack_pairs: if chinese { native().pairs } else { 0 },
-                native_matched_keys: if chinese {
-                    keys.keys()
-                        .filter(|key| native().translated.contains_key(*key))
-                        .count()
-                } else {
-                    0
-                },
-            }
+        .map(|locale| Coverage {
+            locale: locale.key(),
+            name: locale.name(),
+            catalog_keys: keys.len(),
+            translated_keys: if locale == Locale::English {
+                keys.len()
+            } else {
+                data.locales.get(locale.key()).map_or(0, |entries| {
+                    keys.keys().filter(|key| entries.contains_key(*key)).count()
+                })
+            },
         })
         .collect()
 }

@@ -1,8 +1,9 @@
-//! Script block geometry and font metrics.
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::sync::Arc;
 
-pub const DEFAULT_EM: f32 = 23.04 / 1.48;
+pub const DEFAULT_POINTS: f32 = 16.0;
+pub const MIN_POINTS: f32 = 8.0;
+pub const MAX_POINTS: f32 = 120.0;
 pub const TEXT_MARGIN: egui::Margin = egui::Margin {
     left: 0,
     right: 2,
@@ -10,6 +11,10 @@ pub const TEXT_MARGIN: egui::Margin = egui::Margin {
     bottom: 4,
 };
 const LINE_SPACING: f32 = f32::from_bits(0x3f9f_ffff);
+
+pub fn font_em(points: f32) -> f32 {
+    (points * 96.0 / 72.0) * 1.08 / 1.48
+}
 
 pub fn font_height(em: f32) -> f32 {
     em * 1.48
@@ -150,7 +155,6 @@ impl Geometry {
         };
         let editor_width = (available - reserved - gap).max(1.0);
         let metrics = measure((editor_width - 2.0).max(1.0));
-        // Include row padding and enforce the minimum editor height.
         let editor_height = (metrics.height.round() + 6.0).max(26.0);
         let mut stride = editor_height + if stacked { 93.0 } else { 54.0 };
         let outer_min = card_min - Vec2::splat(10.0);
@@ -182,15 +186,14 @@ impl Geometry {
             outer_min + Vec2::new(18.0 + reserved, if stacked { 66.0 } else { 27.0 }),
             Vec2::new(editor_width, editor_height),
         );
-        let narrator = Rect::from_min_size(
-            card_min
-                + if stacked {
-                    Vec2::new(129.0, 16.0)
-                } else {
-                    Vec2::new(126.0, 14.0)
-                },
-            Vec2::new(154.0, 32.0),
-        );
+        let narrator_min = card_min
+            + if stacked {
+                Vec2::new(129.0, 16.0)
+            } else {
+                Vec2::new(116.0, 14.0)
+            };
+        let narrator_width = (loop_button.left() - 4.0 - narrator_min.x).clamp(0.0, 154.0);
+        let narrator = Rect::from_min_size(narrator_min, Vec2::new(narrator_width, 32.0));
         let grip = Rect::from_min_size(
             card_min
                 + if stacked {

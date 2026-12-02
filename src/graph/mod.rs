@@ -1,4 +1,3 @@
-//! A strict supported subset: unknown operators never become identity nodes.
 mod affine;
 mod attention;
 mod conditional;
@@ -50,7 +49,6 @@ pub enum Graph {
     Filterbank(Filterbank),
 }
 
-/// Limits apply cumulatively to one inference, including all subgraphs.
 #[derive(Debug)]
 pub struct Budget {
     pub multiply_adds: usize,
@@ -197,7 +195,6 @@ impl Graph {
         Ok(g)
     }
 
-    /// Every call starts recurrent nodes from zero. No persistent hidden state.
     pub fn run(&self, input: &Tensor) -> Result<Tensor> {
         self.run_with(input, &mut Budget::default())
     }
@@ -205,7 +202,6 @@ impl Graph {
     pub fn run_with(&self, x: &Tensor, budget: &mut Budget) -> Result<Tensor> {
         self.run_optional(x, None, budget)
     }
-    /// Continue a single GRU with caller-owned hidden state, updated only on success.
     pub fn recurrent_state_len(&self) -> Result<usize> {
         match self {
             Self::Gru(g) => Ok(g.hidden_channels()),
@@ -254,7 +250,6 @@ impl Graph {
             x.cols(),
             budget.multiply_adds,
         );
-        // Record budget consumption on both success and failure.
         let result = self.run_optional_inner(x, condition, budget);
         if let Some(timing) = timing {
             timing.finish(
@@ -375,7 +370,6 @@ impl Graph {
     }
 }
 
-/// Float32 operands accumulate in float64 before rounding the dot result.
 pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter()
         .zip(b)
@@ -383,7 +377,6 @@ pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
         .sum::<f64>() as f32
 }
 
-// Interleave independent outputs while retaining each input-order reduction.
 pub(crate) fn dot4(rows: [&[f32]; 4], input: &[f32]) -> [f32; 4] {
     let zero = std::iter::empty::<f64>().sum::<f64>();
     let (mut sum0, mut sum1, mut sum2, mut sum3) = (zero, zero, zero, zero);

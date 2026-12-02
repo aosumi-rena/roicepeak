@@ -1,4 +1,3 @@
-//! Conservative estimates of retained cache memory.
 use super::{Baseline, CachedVoice, Stamp};
 use crate::app::{
     dictionary::Entry,
@@ -79,7 +78,6 @@ fn analysis(value: &Analysis) -> usize {
         nested(&value.predict, vector),
         vector(&value.input_ranges),
         value.input_text.as_ref().map_or(0, string),
-        // Conservatively charge BTreeSet nodes and allocation overhead.
         value.normalization_exclusions.len().saturating_mul(128),
     ]))
 }
@@ -101,7 +99,6 @@ pub(in crate::app::render) fn prepared(value: &PreparedUnit) -> usize {
     let key = &value.key;
     sum([
         size_of::<PreparedUnit>(),
-        // Weak references can retain an expired owner's allocation after its payload drops.
         arc::<CachedVoice>(0),
         binding(&key.voice),
         dictionary(&key.dictionary),

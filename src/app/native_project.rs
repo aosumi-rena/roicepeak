@@ -1,4 +1,3 @@
-//! Bounded VOICEPEAK project I/O with raw fields preserved.
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
@@ -30,7 +29,9 @@ impl NativeProject {
         bounded(&value, 0, &mut remaining)?;
         let root = object(&value, "document")?;
         if string(root, "version")? != TARGET_VERSION {
-            return Err("Native project version is not the observed 1.2.23 schema".into());
+            return Err(format!(
+                "Unsupported VPP version (expected {TARGET_VERSION})"
+            ));
         }
         let project = object(required(root, "project")?, "project")?;
         let blocks = array(project, "blocks")?;
@@ -52,7 +53,6 @@ impl NativeProject {
                     })()
                     .map_err(|e| format!("sentence-list/{sentence_index}: {e}"))?;
                 }
-                // Preserve other fields.
                 Ok::<(), String>(())
             })()
             .map_err(|e| format!("/project/blocks/{block_index}: {e}"))?;
@@ -89,7 +89,6 @@ impl NativeProject {
             value: object(value, "speech block")?,
         })
     }
-    /// Replace an existing numeric field without changing related flags.
     pub fn replace_existing_number(&mut self, pointer: &str, number: f64) -> Result<(), String> {
         if !pointer.starts_with("/project/") || pointer.len() > 4096 {
             return Err("Numeric edit must address an existing project field".into());
@@ -106,7 +105,6 @@ impl NativeProject {
         self.original = None;
         Ok(())
     }
-    /// Preserve unchanged bytes and retain all JSON fields when editing.
     pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
         let bytes = match &self.original {
             Some(bytes) => bytes.clone(),
@@ -170,7 +168,6 @@ impl<'a> NativeBlock<'a> {
         }
         Ok(out)
     }
-    /// Raw serialized offset.
     pub fn time_offset(&self) -> Result<f64, String> {
         required(self.value, "time-offset")?
             .as_f64()
@@ -192,7 +189,6 @@ impl<'a> NativeSentence<'a> {
     pub fn text(&self) -> Result<&'a str, String> {
         string(self.value, "text")
     }
-    /// Decode words while retaining authored timing and token ranges.
     pub fn linguistic_tokens(&self) -> Result<NativeTokenTree, String> {
         use roicepeak::phonemes::{Phone, Syllable, Token};
         let native_tokens = array(self.value, "tokens")?;
@@ -304,7 +300,6 @@ fn bounded(value: &Value, depth: usize, remaining: &mut usize) -> Result<(), Str
     Ok(())
 }
 
-// Reject duplicate members instead of silently discarding native fields.
 struct Unique(Value);
 impl<'de> Deserialize<'de> for Unique {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {

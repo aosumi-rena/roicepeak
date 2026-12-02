@@ -1,4 +1,3 @@
-//! Typed, already resolved model resources for application voice catalogs.
 use super::{Manifest, bytes};
 use crate::{
     Result, dnni, invalid,
@@ -46,7 +45,6 @@ pub struct ModelResources {
 }
 
 impl ModelResources {
-    /// Retained heap charge, excluding the inline ModelResources itself.
     pub fn estimated_bytes(&self) -> usize {
         use crate::memory as m;
         m::sum([
@@ -93,7 +91,6 @@ impl Manifest {
         Self::load_resources(resources, None)
     }
 
-    /// Rebind a voice using a manifest built from the same validated model files and effects.
     pub fn from_resources_reusing(resources: &ModelResources, source: &Self) -> Result<Self> {
         Self::load_resources(resources, Some(source))
     }

@@ -1,4 +1,3 @@
-//! Native export options with native-only fields preserved in the source object.
 use crate::app::{
     export::{Encoding, Format, NamePart, Settings},
     native_adapter::fields::{Field, get},

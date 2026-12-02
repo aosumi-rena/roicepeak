@@ -1,8 +1,6 @@
-//! Ordered shortcut slots and their default chords.
 use super::{Chord, Command, Key, Modifiers};
 use serde::{Deserialize, Serialize};
 
-/// Named single-chord slots. Alternate slots remain independent of their command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Slot {
     FileNewProject,

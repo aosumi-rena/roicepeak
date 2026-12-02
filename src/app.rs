@@ -19,6 +19,7 @@ mod experimental;
 mod export;
 mod file_menu;
 mod find_replace;
+mod focus;
 mod hex;
 mod i18n;
 mod imports;
@@ -80,6 +81,10 @@ pub fn run() -> eframe::Result {
     if let native_cli::Dispatch::Exit(code) = native_cli::dispatch(&arguments) {
         std::process::exit(code);
     }
+    let project = match arguments.as_slice() {
+        [path] if project_files::native(std::path::Path::new(path)) => Some(path.into()),
+        _ => None,
+    };
     crate::failure::install();
     let mut gpu = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     #[cfg(windows)]
@@ -113,8 +118,12 @@ pub fn run() -> eframe::Result {
         "ROICEPEAK",
         options,
         Box::new(move |cc| {
+            #[cfg(not(target_os = "macos"))]
+            cc.egui_ctx
+                .options_mut(|options| options.quit_shortcuts.clear());
             egui_extras::install_image_loaders(&cc.egui_ctx);
-            Ok(Box::new(editor::EditorApp::new(cc, locations)))
+            cc.egui_ctx.add_plugin(focus::ViewportFocus);
+            Ok(Box::new(editor::EditorApp::new(cc, locations, project)))
         }),
     )
 }

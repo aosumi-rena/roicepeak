@@ -1,4 +1,3 @@
-//! Sentence-number spelling and a bounded set of spoken counter alternations.
 use super::Word;
 use crate::{Result, invalid};
 
@@ -118,7 +117,6 @@ fn span(input: &[char]) -> Result<String> {
     Ok(result)
 }
 
-/// Expand numeric spans before dictionary lookup.
 pub fn expand(input: &str) -> Result<String> {
     if input.len() > 1_048_576 {
         return Err(invalid("Japanese number input byte budget"));
@@ -249,7 +247,6 @@ pub(super) fn adjust_counters(words: &mut [Word]) -> Result<()> {
         if w.detail != "数詞" {
             continue;
         }
-        // Preserve mora accents and prediction flags when contracting counters.
         if !w.authored_reading
             && !counter.authored_reading
             && w.text.ends_with('百')

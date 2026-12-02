@@ -1,13 +1,10 @@
-//! Unicode sentence normalization before dictionary lookup.
 use crate::{Result, invalid};
 use std::collections::BTreeSet;
 
-/// Call exactly once before morphological analysis.
 pub fn normalize(input: &str) -> Result<String> {
     normalize_excluding(input, &BTreeSet::new())
 }
 
-/// Normalize with the raw-input exclusions supplied by the configured tagger.
 pub fn normalize_excluding(input: &str, excluded: &BTreeSet<char>) -> Result<String> {
     let mut result = String::new();
     super::prefix::walk(input, excluded, |text, _| {

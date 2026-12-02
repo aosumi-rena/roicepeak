@@ -1,4 +1,3 @@
-//! Ordered lane equations for the generated x64 activation backend.
 #![cfg(target_arch = "x86_64")]
 
 #[allow(unsafe_code)]
@@ -32,7 +31,6 @@ pub enum Arithmetic {
 }
 
 impl Arithmetic {
-    /// Default detected backend context; independent of CRT math dispatch flags.
     pub fn detected() -> Self {
         if std::arch::is_x86_feature_detected!("avx") && std::arch::is_x86_feature_detected!("fma")
         {
@@ -60,7 +58,6 @@ impl Kernel {
         self.lanes(kind, [x; 4])[0]
     }
 
-    /// Logical lanes are independent; an incomplete final group uses owned padding.
     pub fn apply(
         self,
         kind: Kind,

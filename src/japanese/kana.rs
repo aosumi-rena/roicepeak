@@ -1,7 +1,5 @@
-//! Japanese mora segmentation and explicit model phone spelling.
 use crate::{Result, invalid, phonemes::Phone};
 
-/// Japanese model-phone nuclei, distinct from newly constructed editor flags.
 pub fn is_nucleus(symbol: &str) -> bool {
     matches!(symbol, "a" | "i" | "u" | "e" | "o" | "N")
 }
@@ -70,7 +68,6 @@ fn vowel(c: char) -> Option<char> {
     None
 }
 
-/// Normalize pronunciation and reject unsupported characters.
 pub fn morae(pronunciation: &str) -> Result<Vec<String>> {
     if pronunciation.len() > 1_048_576 {
         return Err(invalid("Japanese pronunciation byte budget"));
@@ -122,7 +119,6 @@ pub fn morae(pronunciation: &str) -> Result<Vec<String>> {
     Ok(result)
 }
 
-/// Generate regular morae and list irregular readings explicitly.
 fn symbols(mora: &str) -> Option<String> {
     for (onset, row) in [
         ("", "アイウエオ"),
@@ -197,7 +193,6 @@ fn symbols(mora: &str) -> Option<String> {
             'ェ' => "e",
             _ => "",
         };
-        // テ/デ + small エ are separate morae; the other listed onsets support it.
         if !onset.is_empty()
             && !tail.is_empty()
             && !(matches!(chars[0], 'テ' | 'デ') && chars[1] == 'ェ')

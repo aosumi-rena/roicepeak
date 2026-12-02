@@ -1,4 +1,3 @@
-//! Model-owned categorical features for explicit token/syllable/phone trees.
 use crate::{
     Result,
     dnni::Node,
@@ -27,9 +26,7 @@ pub struct Token {
     pub syllables: Vec<Syllable>,
 }
 pub struct Encoded {
-    /// phone ID, language ID, then feature channels.
     pub linguistic: Tensor,
-    /// token, syllable-in-token, phone-in-syllable, global syllable, global phone.
     pub references: Vec<[usize; 5]>,
     pub nucleus: Vec<bool>,
     pub codes: Vec<u32>,
@@ -463,7 +460,6 @@ pub fn pos_name(pos: u32) -> &'static str {
         .unwrap_or("補助記号")
 }
 
-/// Parse nine-column token, syllable and phoneme records.
 pub fn parse_tsv(text: &str) -> Result<Vec<Token>> {
     if text.len() > 16 * 1024 * 1024 {
         return Err(invalid("token TSV exceeds byte budget"));

@@ -1,5 +1,4 @@
-//! Playback intent is independent of sentence synthesis readiness.
-use crate::app::{editor::EditorApp, shortcuts::Command};
+use crate::app::editor::EditorApp;
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,7 +35,6 @@ impl EditorApp {
                 .set_range(start, end.min(self.player.duration()))?;
             self.player.seek(self.playhead);
             self.player.repeat(self.loop_playback);
-            self.player.gain(self.global_volume / 100.0);
             if self.transport == Transport::Playing {
                 self.player.resume();
             }
@@ -56,8 +54,9 @@ impl EditorApp {
             return Ok(());
         }
         self.playback_scope = Scope::Project;
+        self.catalog_retried = false;
         self.transport = Transport::Playing;
-        self.prepare_playback(Command::PlayPause)
+        self.prepare_playback()
     }
 
     pub(crate) fn play_current_block(&mut self) -> Result<(), String> {
@@ -77,7 +76,8 @@ impl EditorApp {
             .get(&block.id)
             .map_or(block.timestamp, |range| range.0);
         self.transport = Transport::Playing;
-        self.prepare_playback(Command::PlayBlock)
+        self.catalog_retried = false;
+        self.prepare_playback()
     }
 
     fn pause_transport(&mut self) {
@@ -86,7 +86,6 @@ impl EditorApp {
             self.playhead = self.player.position();
         }
         self.transport = Transport::Paused;
-        // Keep pending synthesis while paused.
     }
 
     fn pause_at_word(&mut self) {
@@ -129,13 +128,16 @@ impl EditorApp {
 
     pub(crate) fn resume_after_seek(&mut self) -> Result<(), String> {
         if self.discard_uncovered_playback() && self.transport == Transport::Playing {
-            self.prepare_playback(Command::PlayPause)
+            self.prepare_playback()
         } else {
             Ok(())
         }
     }
 
-    fn prepare_playback(&mut self, _command: Command) -> Result<(), String> {
+    pub(super) fn prepare_playback(&mut self) -> Result<(), String> {
+        if self.catalog_load.is_some() {
+            return Ok(());
+        }
         self.playback_start = self
             .playback_guide
             .anchor(self.playhead, self.playback_scope);
@@ -183,7 +185,6 @@ impl EditorApp {
         result
     }
 
-    /// Called after a completed render is installed. A paused request stays paused.
     pub(crate) fn resume_prepared_playback(&mut self) -> Result<(), String> {
         if self.transport != Transport::Playing
             || self.playback_pending
@@ -204,7 +205,7 @@ impl EditorApp {
             self.playhead = 0.0;
         }
         if self.discard_uncovered_playback() {
-            return self.prepare_playback(Command::PlayPause);
+            return self.prepare_playback();
         }
         self.ensure_player()?;
         match self.playback_scope {
@@ -239,16 +240,16 @@ impl EditorApp {
         }
     }
 
-    /// Observe completion of an already started device stream, never render readiness.
     pub(crate) fn synchronize_transport(&mut self) {
         if self.playback.is_some() {
             if self.transport == Transport::Playing && self.player.ended() {
+                self.catalog_retried = false;
                 self.playhead = self.player.position();
                 if self.loop_playback {
                     self.playhead = self.player.range_seconds().map_or(0.0, |range| range.0);
                     let rebuild = self.discard_uncovered_playback();
                     if rebuild {
-                        if let Err(error) = self.prepare_playback(Command::PlayPause) {
+                        if let Err(error) = self.prepare_playback() {
                             self.error = Some(error);
                         }
                     } else {
@@ -272,6 +273,7 @@ impl EditorApp {
     }
 
     fn ensure_player(&mut self) -> Result<(), String> {
+        self.player.set_volume(self.global_volume);
         if let Some(source) = &self.playback {
             if self.player.playback_generation() != Some(source.generation) {
                 self.player.load_playback(
@@ -279,7 +281,6 @@ impl EditorApp {
                     &self.output_id,
                     self.playhead,
                 )?;
-                self.player.gain(self.global_volume / 100.0);
             }
             return Ok(());
         }
@@ -294,7 +295,6 @@ impl EditorApp {
                 self.playback_generation,
             )?;
             self.player.repeat(self.loop_playback);
-            self.player.gain(self.global_volume / 100.0);
         }
         Ok(())
     }
@@ -314,7 +314,6 @@ impl EditorApp {
         {
             return Err("The selected block range is not covered by rendered audio".into());
         }
-        // Clamp the block end to the available sample duration.
         Ok((start, end.min(available)))
     }
     pub(crate) fn playback_duration(&self) -> f64 {
@@ -365,13 +364,18 @@ impl EditorApp {
                 self.playback = Some(source);
                 self.resume_prepared_playback()
             });
-            if let Err(error) = applied {
+            if let Err(error) = applied
+                && !self.recover_voice_catalog(&error)
+            {
                 self.transport = Transport::Stopped;
                 self.error = Some(error);
             }
         }
         if let Some(source) = &self.playback {
             if let Some(error) = source.take_error() {
+                if self.recover_voice_catalog(&error) {
+                    return;
+                }
                 self.player.pause();
                 self.transport = Transport::Paused;
                 self.error = Some(error);

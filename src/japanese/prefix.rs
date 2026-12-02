@@ -1,4 +1,3 @@
-//! Japanese prefix normalization with original-input provenance.
 use crate::{Result, invalid};
 use std::{collections::BTreeSet, ops::Range};
 
@@ -20,7 +19,6 @@ fn hangul(input: &str) -> Option<char> {
     char::from_u32(0xac00 + (leading - 0x1100) * 588 + (vowel - 0x1161) * 28 + trailing)
 }
 
-/// Visits replacements exactly once, in their original byte/scalar frame.
 pub(super) fn walk(
     input: &str,
     excluded: &BTreeSet<char>,
@@ -50,7 +48,6 @@ pub(super) fn walk(
                 continue;
             };
             if prefix.chars().any(|ch| excluded.contains(&ch)) {
-                // A matched but excluded prefix falls back to one original scalar.
                 break;
             }
             let count = prefix.chars().count();

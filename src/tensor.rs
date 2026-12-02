@@ -3,7 +3,6 @@ use crate::{Result, invalid};
 pub const MAX_ELEMENTS: usize = 16 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = MAX_ELEMENTS * 4 + 12;
 
-/// Row-major float32, with time on rows and channels on columns.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tensor {
     rows: usize,
@@ -12,7 +11,6 @@ pub struct Tensor {
 }
 
 impl Tensor {
-    /// Retained heap charge, excluding the inline Tensor itself.
     pub fn estimated_bytes(&self) -> usize {
         crate::memory::values(&self.values)
     }

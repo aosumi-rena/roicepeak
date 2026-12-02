@@ -1,4 +1,3 @@
-//! Shared character image menu.
 use crate::app::editor::EditorApp;
 use crate::app::style;
 use eframe::egui::{self, Color32, Id, Rect, Sense, Stroke, Vec2};
@@ -449,15 +448,7 @@ pub(crate) fn show_popup(
     closed |= !egui::Popup::is_id_open(ctx, id);
     if closed {
         egui::Popup::close_id(ctx, id);
-        ctx.memory_mut(|memory| {
-            if memory.has_focus(id.with("input")) {
-                if let Some(previous) = session.previous_focus {
-                    memory.request_focus(previous);
-                } else {
-                    memory.surrender_focus(id.with("input"));
-                }
-            }
-        });
+        crate::app::focus::restore_menu(ctx, id, session.previous_focus);
     }
     ctx.data_mut(|data| data.insert_temp(session_id, session));
     Outcome { key, closed }
@@ -468,22 +459,7 @@ fn fitted_name(ui: &egui::Ui, rect: Rect, name: &str, color: Color32, min_scale:
         .painter()
         .layout_no_wrap(name.to_owned(), style::font(23.04 / 1.48), color);
     let scale = (rect.width() / galley.size().x.max(1.0)).clamp(min_scale, 1.0);
-    if scale < 1.0 {
-        let galley = std::sync::Arc::make_mut(&mut galley);
-        for row in &mut galley.rows {
-            row.pos.x *= scale;
-            let row = std::sync::Arc::make_mut(&mut row.row);
-            for vertex in &mut row.visuals.mesh.vertices {
-                vertex.pos.x *= scale;
-            }
-            row.visuals.mesh_bounds.min.x *= scale;
-            row.visuals.mesh_bounds.max.x *= scale;
-        }
-        galley.rect.min.x *= scale;
-        galley.rect.max.x *= scale;
-        galley.mesh_bounds.min.x *= scale;
-        galley.mesh_bounds.max.x *= scale;
-    }
+    super::caption::scale_text(&mut galley, scale);
     let at = egui::pos2(rect.left(), rect.center().y - galley.size().y * 0.5);
     ui.painter()
         .with_clip_rect(rect.intersect(ui.clip_rect()))

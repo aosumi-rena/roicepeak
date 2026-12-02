@@ -1,5 +1,3 @@
-//! LF parameter interpolation and endpoint conversion.
-
 use super::lf_table::SHAPE_TABLE;
 
 pub(super) fn interpolate(shape: f32) -> [f32; 5] {

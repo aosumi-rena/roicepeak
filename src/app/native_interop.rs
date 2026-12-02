@@ -1,4 +1,3 @@
-//! Typed editable import and raw-preserving native save transactions.
 #[path = "native_envelope.rs"]
 mod envelope;
 #[path = "native_fresh.rs"]
@@ -118,13 +117,7 @@ pub(crate) fn decode(native: NativeProject, config: Option<&Config>) -> Result<P
         path: "/project",
     }
     .object()?;
-    let legacy =
-        native_adapter::emotions(get(object, "emotions", "/project")?, "/project/emotions")?;
-    if legacy.values().any(|v| v.value() != 0.0) {
-        return Err(
-            "Nonzero native legacy project emotions have no qualified synthesis binding".into(),
-        );
-    }
+    native_adapter::emotions(get(object, "emotions", "/project")?, "/project/emotions")?;
     let narrator_settings = corrections(object)?;
     let export_settings = options::decode(get(object, "export", "/project")?)?;
     let origin = NativeOrigin::new(native)?;
@@ -137,10 +130,6 @@ pub(crate) fn decode(native: NativeProject, config: Option<&Config>) -> Result<P
         ..Project::default()
     };
     for (index, source) in draft.blocks().iter().enumerate() {
-        config
-            .ok_or("Configure resources for the native project's used narrator")?
-            .binding(&source.voice)
-            .map_err(|e| format!("/project/blocks/{index}/narrator: {e}"))?;
         let mut block = Block::new(index as u64 + 1);
         block.native_owner = Some(origin.block_owner(index)?);
         block.narrator = source.voice.clone();
@@ -196,6 +185,7 @@ pub(crate) fn decode(native: NativeProject, config: Option<&Config>) -> Result<P
 
 fn overlay_corrections(
     root: &mut Value,
+    original: &Value,
     parameters: &BTreeMap<String, Parameters>,
 ) -> Result<(), String> {
     let existing_emotions = root["project"]["global-emotions"]
@@ -211,10 +201,11 @@ fn overlay_corrections(
     } else {
         Value::Object(Map::new())
     };
-    let declared = root["voices"]
+    let new_voices = root["voices"]
         .as_object()
         .ok_or("Native voice envelope missing")?
         .keys()
+        .filter(|identity| original["voices"].get(*identity).is_none())
         .cloned()
         .collect::<BTreeSet<_>>();
     for (name, payload) in [("global-settings", "pm"), ("global-emotions", "em")] {
@@ -239,8 +230,19 @@ fn overlay_corrections(
         }
         for (identity, value) in parameters {
             if !seen.contains(identity) {
-                if !declared.contains(identity) {
-                    return Err("Native Save cannot yet add a correction identity absent from its original voice envelope".into());
+                let authored = if payload == "pm" {
+                    value.speed != ControlValue::ONE
+                        || value.pitch != ControlValue::ZERO
+                        || value.pause != ControlValue::ONE
+                        || value.volume != ControlValue::ONE
+                } else {
+                    value
+                        .emotions
+                        .values()
+                        .any(|emotion| emotion.normalized() != 0.0)
+                };
+                if !authored && !new_voices.contains(identity) {
+                    continue;
                 }
                 let contents = if payload == "pm" {
                     scalar_object(&serde_json::json!({}), value)?
@@ -274,12 +276,12 @@ pub(crate) fn encode(project: &Project, config: Option<&Config>) -> Result<Vec<u
         .values()
         .any(|v| v.normalized() != 0.0)
     {
-        return Err("Authored legacy global emotions have no qualified native mapping".into());
+        return Err("Cannot save global emotion values in this VPP project".into());
     }
     let mut root = origin.root().clone();
     root["project"]["params"] = scalar_object(&root["project"]["params"], &project.global)?;
     let corrections = envelope::extend(&mut root, &project, config)?;
-    overlay_corrections(&mut root, &corrections)?;
+    overlay_corrections(&mut root, origin.root(), &corrections)?;
     root["project"]["export"] =
         options::overlay(&root["project"]["export"], &project.export_settings)?;
     let inserted = project
@@ -301,29 +303,41 @@ pub(crate) fn encode(project: &Project, config: Option<&Config>) -> Result<Vec<u
     }
     let mut blocks = Vec::with_capacity(project.blocks.len());
     for block in &project.blocks {
-        config
-            .ok_or("Native Save requires available used narrator bindings")?
-            .binding(&block.narrator)?;
-        if root["voices"].get(&block.narrator.identity).is_none() {
-            return Err("Native Save cannot yet add a narrator absent from the original native voice envelope".into());
-        }
+        let version = match block.narrator.version {
+            VoiceVersion::Latest => -1,
+            VoiceVersion::Exact(v) => {
+                i32::try_from(v).map_err(|_| "Native narrator version exceeds int32")?
+            }
+        };
         let block_owner = block.native_owner;
-        let mut raw = if let Some(owner) = block_owner {
-            origin.block(owner)?.clone()
+        let original = block_owner.map(|owner| origin.block(owner)).transpose()?;
+        let needs_binding = match original {
+            Some(raw) => {
+                let selector = &raw["narrator"];
+                selector["key"].as_str() != Some(block.narrator.identity.as_str())
+                    || selector["language"].as_str() != Some(block.narrator.language.as_str())
+                    || selector["narrator-version"].as_i64() != Some(i64::from(version))
+            }
+            None => origin.root()["voices"]
+                .get(&block.narrator.identity)
+                .is_none(),
+        };
+        if needs_binding {
+            config
+                .ok_or("New native narrators require installed voice resources")?
+                .binding(&block.narrator)?;
+        }
+        let mut raw = if let Some(raw) = original {
+            raw.clone()
         } else {
-            fresh::block_shell(block, config.unwrap(), &root["project"]["emotions"])?
+            fresh::block_shell(block, &root["project"]["emotions"])?
         };
         structure::overlay(origin, block_owner, block, &mut raw)?;
         raw["params"] = scalar_object(&raw["params"], &block.parameters)?;
         raw["emotions"] = emotion_object(&raw["emotions"], &block.parameters)?;
         raw["narrator"]["key"] = block.narrator.identity.clone().into();
         raw["narrator"]["language"] = block.narrator.language.clone().into();
-        raw["narrator"]["narrator-version"] = match block.narrator.version {
-            VoiceVersion::Latest => Value::from(-1),
-            VoiceVersion::Exact(v) => {
-                Value::from(i32::try_from(v).map_err(|_| "Native narrator version exceeds int32")?)
-            }
-        };
+        raw["narrator"]["narrator-version"] = Value::from(version);
         raw["time-offset-mode"] = match block.offset_mode {
             crate::app::document::OffsetMode::Absolute => 0,
             crate::app::document::OffsetMode::PreviousStart => 1,

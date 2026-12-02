@@ -1,4 +1,3 @@
-//! Explicit local model paths; no installed-product or application-data discovery.
 mod resources;
 use crate::{
     Result, dnni,
@@ -35,7 +34,6 @@ fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 impl Manifest {
-    /// Retained heap charge, excluding the inline Manifest itself.
     pub fn estimated_bytes(&self) -> usize {
         crate::memory::sum([
             self.synth.estimated_bytes(),

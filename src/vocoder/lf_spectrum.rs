@@ -1,4 +1,3 @@
-//! Ordered float32 analytic LF spectrum and normalized harmonic parameters.
 mod complex;
 
 use crate::{Result, invalid};
@@ -87,7 +86,6 @@ impl Prepared {
         Ok(result)
     }
 
-    /// Coefficients for the LF source spectrum.
     pub fn words(&self) -> [f32; 16] {
         [
             self.te,

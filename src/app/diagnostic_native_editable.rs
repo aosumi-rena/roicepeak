@@ -1,4 +1,3 @@
-//! Explicit headless typed native-project round trip; never loads preferences.
 use crate::app::{
     catalog::Catalog,
     document::{ControlValue, Parameters, Project},
@@ -205,7 +204,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
     if encoded != input {
         return Err("Typed no-op native encode changed original bytes".into());
     }
-    // Validate every requested edit and stage its native output before first write.
     let optional = edit
         .as_ref()
         .map(|edit| {
@@ -230,7 +228,6 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         Ok(())
     };
     check_inputs()?;
-    // New outputs never overwrite existing files, including after an early failure.
     let roundtrip_path = directory.join("roundtrip.vpp");
     write_new(&roundtrip_path, &encoded)?;
     let reopened = project_files::read(&roundtrip_path, Some(&config))?;
@@ -271,10 +268,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         "catalog":{"voices":catalog.voices.len(),"problems":catalog.problems},
         "before_controls":initial_bits,"reopened_controls":reopened_bits,
         "no_op_native_bytes_equal":true,"native_reopen_equal":true,
-        "edited":edit_report,"artifacts":artifacts,
-        "scope":{"typed_roundtrip":true,"synthesis_executed":false,"native_editor_used":false,
-            "native_editor_acceptance_qualified":false,"unicode_or_structural_projection_qualified":false,
-            "preferences_loaded_or_saved":false,"user_dictionary_loaded":false}});
+        "edited":edit_report,"artifacts":artifacts});
     let bytes = serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?;
     if bytes.len() > REPORT_LIMIT {
         return Err("Diagnostic report exceeds 16 MiB".into());
@@ -283,7 +277,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
     println!(
         "{}",
         json!({"report":directory.join("report.json"),"sha256":digest(&bytes),
-        "no_op_native_bytes_equal":true,"native_reopen_equal":true,"native_editor_acceptance_qualified":false})
+        "no_op_native_bytes_equal":true,"native_reopen_equal":true})
     );
     Ok(())
 }

@@ -92,6 +92,12 @@ pub(crate) fn validate_word(word: &WordState, budget: &mut ValidationBudget) -> 
             || mora.reading.contains('\0')
             || !mora.intonation_delta.is_finite()
             || !roicepeak::prosody::CODES.contains(&mora.code)
+            || mora.reading_accent.is_some_and(|code| {
+                !word.pronunciation_edited
+                    || word.language != 1
+                    || !mora.prediction_eligible
+                    || !roicepeak::prosody::CODES.contains(&code.get())
+            })
         {
             return Err("Invalid clipboard mora".into());
         }

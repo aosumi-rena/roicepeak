@@ -24,7 +24,7 @@ pub(super) fn show(
         choices,
         menu::Options {
             original: Some(&row.original),
-            excluded_identity: Some(&row.identity),
+            excluded_identity: (!row.original.is_empty()).then_some(&row.identity),
             minimum_width: anchor.rect.width(),
             single_column: false,
         },

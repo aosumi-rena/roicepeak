@@ -60,7 +60,7 @@ pub(super) fn replacement(sentence: &SentenceState) -> Result<Value, String> {
             .ok_or("Native word end is outside the text")?;
         let mut morae = Vec::with_capacity(word.morae.len());
         for mora in &word.morae {
-            let code = mora.code;
+            let code = mora.authored_code();
             roicepeak::phonemes::code_name(code).map_err(|e| e.to_string())?;
             let phones = mora
                 .phones

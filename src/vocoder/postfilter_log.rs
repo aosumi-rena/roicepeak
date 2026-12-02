@@ -9,7 +9,6 @@ pub(super) fn fused_available() -> bool {
     }
 }
 
-// Positive finite F32 inputs.
 pub(super) fn logarithm(value: f32, fused: bool) -> f32 {
     let delta = value - 1.0;
     if delta.abs() < 0.0625 {
@@ -67,7 +66,6 @@ pub(super) fn logarithm(value: f32, fused: bool) -> f32 {
     main + (tail + row[2])
 }
 
-// Reciprocal and split logarithms of 1+j/128, generated from mathematical facts.
 const TABLE: [[u32; 3]; 129] = [
     [0x40000000, 0x00000000, 0x00000000],
     [0x3ffe03f8, 0x3bff0000, 0x3429ac41],

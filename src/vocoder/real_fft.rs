@@ -1,4 +1,3 @@
-//! A fixed 1024-point real transform with F32 butterflies and packed complex bins.
 mod first;
 mod fixed;
 mod recombine;
@@ -51,7 +50,6 @@ pub(super) fn forward(values: &mut [f32; SIZE]) {
     values[1] = difference;
 }
 
-// The inverse is unnormalized: inverse(forward(x)) = SIZE/2 * x.
 pub(super) fn inverse(values: &mut [f32; SIZE]) {
     let half = (values[0] - values[1]) * 0.5;
     values[1] = half;

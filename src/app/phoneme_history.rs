@@ -229,18 +229,19 @@ impl EditorApp {
         ctx: &Context,
         before: Project,
         selection: BlockSelection,
-    ) {
+        unchanged: bool,
+    ) -> Option<Project> {
         if self.history_navigation {
             self.phoneme_history = State::default();
             terminal(ctx);
             block(ctx);
-            return;
+            return None;
         }
         let frame = ctx.cumulative_frame_nr();
         let signal = ctx
             .data(|data| data.get_temp::<Signal>(signal_id()))
             .filter(|signal| signal.frame == frame && !signal.ambiguous && allowed(ctx));
-        let changed = !before.same_content(&self.project);
+        let changed = !unchanged && !before.same_content(&self.project);
         let signal = signal.filter(|signal| {
             self.selected()
                 .and_then(|i| self.project.blocks.get(i))
@@ -270,8 +271,9 @@ impl EditorApp {
             self.finish_phoneme_gesture(ctx);
             if changed {
                 self.push_history(before, selection);
+                return None;
             }
-            return;
+            return Some(before);
         };
         if self
             .phoneme_history
@@ -286,7 +288,7 @@ impl EditorApp {
         if changed {
             self.content_changed(&before);
         }
-        if self.phoneme_history.pending.is_none() {
+        let reusable = if self.phoneme_history.pending.is_none() {
             self.phoneme_history.pending = Some(Pending {
                 key: signal.key,
                 target: signal.target,
@@ -295,7 +297,10 @@ impl EditorApp {
                     selection,
                 },
             });
-        }
+            None
+        } else {
+            (!changed).then_some(before)
+        };
         let down = ctx.input(|input| input.pointer.primary_down());
         if signal.ended || !down {
             if let Some(pending) = self.phoneme_history.pending.take() {
@@ -303,5 +308,6 @@ impl EditorApp {
                 terminal(ctx);
             }
         }
+        reusable
     }
 }

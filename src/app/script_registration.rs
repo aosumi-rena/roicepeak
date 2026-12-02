@@ -1,4 +1,3 @@
-//! Prepare an editable dictionary draft from an original scalar selection.
 use crate::app::{dictionary::Entry, document::Block, text_clipboard::Payload};
 use std::ops::Range;
 
@@ -32,6 +31,5 @@ pub(crate) fn entry(block: &Block, selection: Range<usize>) -> Result<Option<Ent
             return Err("Selected dictionary reading exceeds its limit".into());
         }
     }
-    // Selected accents remain explicit overrides.
     Ok(Some(entry))
 }

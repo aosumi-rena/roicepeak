@@ -1,4 +1,3 @@
-//! Explicit-path Japanese text commands for the standalone executable.
 use roicepeak::{Error, Result, japanese::Analysis, synthesis::Render};
 use std::{fs::OpenOptions, io::Write, path::Path};
 
@@ -6,7 +5,6 @@ fn analyze(dic: &str, input: &str) -> Result<(String, Analysis)> {
     let bytes = super::read(input, 65_536)?;
     let text = std::str::from_utf8(&bytes)
         .map_err(|_| Error("Japanese text input must be UTF-8".into()))?;
-    // Normalization includes number expansion; applying it twice changes text.
     let tagger = roicepeak::frontend::Tagger::open(Path::new(dic), &[])?;
     let excluded = tagger.normalization_exclusions(text, None)?;
     let normalized = roicepeak::japanese::normalize_excluding(text, &excluded)?;

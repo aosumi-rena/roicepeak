@@ -1,7 +1,6 @@
 const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 fn roots(length: usize, twisted: bool) -> (f32, f32) {
-    // Rounded sin/cos of the quantized angle used by each fixed-size stage.
     let (c, s) = match (length, twisted) {
         (64, false) => (0x3f7b14be, 0x3e47c5c2),
         (256, false) => (0x3f7fb10f, 0x3d48fb30),

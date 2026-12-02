@@ -1,4 +1,3 @@
-//! Native Japanese user-word classes and bounded in-memory lattice entries.
 use super::{bounded_read, dictionary::Record, lookup_step};
 use crate::{Result, invalid};
 use std::{
@@ -63,9 +62,7 @@ pub struct UserWord {
     pub reading: String,
     pub part_of_speech: UserPartOfSpeech,
     pub priority: u8,
-    /// Accent nucleus; zero denotes a flat accent.
     pub accent: usize,
-    /// Explicit codes are used when their count matches the reading.
     pub overwrite_accents: Vec<i32>,
 }
 impl UserWord {

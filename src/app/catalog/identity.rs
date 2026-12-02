@@ -1,4 +1,3 @@
-//! Identity-wide presentation metadata.
 use super::{Catalog, Voice};
 use crate::app::render::EmotionBinding;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +51,6 @@ impl Catalog {
         self.identities.clear();
         for identity in &order {
             let sources = groups.get_mut(identity).unwrap();
-            // Retain configured discovery order for equal versions.
             sources.sort_by(|a, b| self.voices[*b].version.cmp(&self.voices[*a].version));
             let mut metadata = IdentityMetadata {
                 primary_source: sources[0],
@@ -79,13 +77,9 @@ impl Catalog {
             }
             self.identities.insert(identity.clone(), metadata);
         }
-        let mut labels = BTreeMap::new();
         let mut nonmain = BTreeSet::new();
         for identity in &order {
             for emotion in &self.identities[identity].emotions {
-                labels
-                    .entry(emotion.key.clone())
-                    .or_insert_with(|| emotion.label.clone());
                 if !emotion.is_main {
                     nonmain.insert(emotion.key.clone());
                 }
@@ -95,7 +89,7 @@ impl Catalog {
             for emotion in &metadata.emotions {
                 let binding = EmotionBinding {
                     key: emotion.key.clone(),
-                    label: labels[&emotion.key].clone(),
+                    label: emotion.label.clone(),
                 };
                 if nonmain.contains(&emotion.key) {
                     metadata.controls.push(EmotionControl {

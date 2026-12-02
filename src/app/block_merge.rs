@@ -1,4 +1,3 @@
-//! Authored adjacent-block merge; derived cells are rebuilt by preparation.
 use super::{Block, state::WordQueryState};
 use crate::app::sentence_edit::WordPositions;
 use std::collections::BTreeSet;
@@ -14,7 +13,6 @@ fn positions(sentence: &super::SentenceState) -> Vec<Option<std::ops::Range<usiz
 }
 
 impl Block {
-    /// Merge adjacent content while keeping the left block identity and settings.
     pub(crate) fn merged_with(&self, right: &Block) -> Result<Block, String> {
         self.text
             .len()
@@ -63,7 +61,6 @@ impl Block {
                 ranges,
                 raw_ranges,
             };
-            // Keep authored words; discard both stale queries.
             last.query = WordQueryState::default();
         }
         let mut ids: BTreeSet<_> = merged
@@ -73,7 +70,6 @@ impl Block {
             .collect();
         let mut serial = merged.sentence_serial.max(right.sentence_serial);
         for sentence in &mut incoming {
-            // Remap sentence-ID collisions without changing the surviving left ID.
             if !ids.insert(sentence.id) {
                 serial = serial.checked_add(1).ok_or("Sentence identity exhausted")?;
                 sentence.id = serial;

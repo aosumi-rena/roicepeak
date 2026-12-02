@@ -1,4 +1,3 @@
-//! Retained crop transform for standing artwork.
 use crate::app::catalog::Portrait;
 use eframe::egui::{Pos2, Rect, Vec2};
 use serde::{Deserialize, Serialize};

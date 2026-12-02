@@ -1,4 +1,3 @@
-//! Native authored words and lossless edits within an existing native tree.
 use super::fields::{Field, child_path, get};
 use crate::app::document::{
     SentenceState, WordState,
@@ -203,6 +202,7 @@ pub(super) fn decode(value: &Value, id: u64, path: &str) -> Result<NativeSentenc
             morae.push(MoraState {
                 reading,
                 code,
+                reading_accent: None,
                 prediction_eligible: read_bool("ig")?,
                 accent_edited: read_bool("u")?,
                 intonation_delta,
@@ -240,12 +240,11 @@ impl NativeSentenceDraft {
     pub fn state(&self) -> &SentenceState {
         &self.state
     }
-    /// Update authored values while keeping native ranges and opaque properties.
     pub fn preserves_structure(&self, words: &[WordState]) -> Result<bool, String> {
         let source = &self.state.words;
         let boundary = |word: &WordState| matches!(word.pos, 0x2000 | 0x2001);
         if source.iter().any(boundary) {
-            return Err("Native source contains an unqualified boundary-position word".into());
+            return Err("Cannot edit a sentence containing stored start or end markers".into());
         }
         let mut ordinary = Vec::with_capacity(words.len());
         for word in words {
@@ -304,8 +303,8 @@ impl NativeSentenceDraft {
             }
             let syllables = target["syl"].as_array_mut().unwrap();
             for ((source, mora), target) in source.morae.iter().zip(&word.morae).zip(syllables) {
-                if source.code != mora.code {
-                    target["a"] = mora.code.into();
+                if source.code != mora.authored_code() {
+                    target["a"] = mora.authored_code().into();
                 }
                 if source.prediction_eligible != mora.prediction_eligible {
                     target["ig"] = mora.prediction_eligible.into();

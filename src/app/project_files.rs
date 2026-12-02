@@ -1,4 +1,3 @@
-//! VOICEPEAK project I/O and staged file replacement.
 use crate::app::{
     document::Project, native_interop, native_project::NativeProject, render::Config,
 };

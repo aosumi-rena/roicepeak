@@ -1,4 +1,3 @@
-//! Timing, user curves and explicit lane edits from actual inference stages.
 use super::{
     MAX_AUDIO, PhoneTiming, SAMPLE_RATE,
     cache::{Baseline, UnitKey},

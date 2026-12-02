@@ -1,4 +1,3 @@
-//! Bounded morphological analysis of an explicitly supplied UTF-8 dictionary.
 mod chars;
 mod dictionary;
 mod matrix;
@@ -22,7 +21,6 @@ const MAX_CANDIDATES: usize = 8_192;
 const MAX_TRANSITIONS: usize = 16_000_000;
 const MAX_CONNECTIONS: usize = 250_000;
 
-/// One selected dictionary record; offsets are UTF-8 byte offsets in the input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Morph {
     pub surface: String,
@@ -62,7 +60,6 @@ struct Node {
 }
 
 impl Tagger {
-    /// Open only the specified directory and optional explicit user dictionaries.
     pub fn open(dic: &Path, user: &[PathBuf]) -> Result<Self> {
         if user.len() > 8 {
             return Err(invalid("at most eight explicit user dictionaries"));
@@ -192,17 +189,14 @@ impl Tagger {
         Ok(out)
     }
 
-    /// Find the minimum-cost path with stable dictionary/token-order ties.
     pub fn parse(&self, text: &str) -> Result<Vec<Morph>> {
         self.parse_impl(text, None)
     }
 
-    /// Resolve the six native user-word context classes against this dictionary.
     pub fn user_dictionary(&self, words: &[UserWord]) -> Result<UserDictionary> {
         UserDictionary::new(&self.directory, self.lexicons[0].dimensions(), words)
     }
 
-    /// User words participate in the same minimum-cost lattice as system words.
     pub fn parse_with_user(&self, text: &str, user: &UserDictionary) -> Result<Vec<Morph>> {
         if user.directory() != self.directory.as_path() {
             return Err(invalid("user entries belong to a different dictionary"));

@@ -4,7 +4,7 @@ mod language;
 mod version;
 use crate::app::{
     editor::{EditorApp, Popup},
-    style::{self, Icon},
+    style,
 };
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 const LANGUAGE_ROW: f32 = 39.0;
@@ -41,8 +41,8 @@ impl EditorApp {
             return;
         }
         let viewport = Rect::from_min_size(
-            Pos2::new(card.left() - 24.0, body.top()),
-            Vec2::new(308.0, height),
+            Pos2::new(card.left() - 8.0, body.top()),
+            Vec2::new(292.0, height),
         );
         crate::app::inspector_scroll::show(ui, viewport, card.size(), |ui, rect| {
             self.inspector_content(ui, rect)
@@ -68,41 +68,39 @@ impl EditorApp {
         if current.is_some() && !mixed_identity {
             self.paint_avatar(ui, &key, Rect::from_min_size(voice.min, Vec2::splat(60.0)));
         }
-        style::label(
+        let name = if mixed_identity {
+            crate::app::i18n::text(self.locale, "Multiple Voices").to_owned()
+        } else if current.is_none() {
+            String::new()
+        } else {
+            self.narrator_name(&key)
+        };
+        let color = if mixed_identity {
+            style::TEXT
+        } else {
+            self.narrator_color(&key)
+        };
+        crate::app::narrator_picker::caption::show(
             ui,
-            voice.min + Vec2::new(68.0, 30.0),
-            if mixed_identity {
-                crate::app::i18n::text(self.locale, "Multiple Voices").to_owned()
-            } else if current.is_none() {
-                String::new()
+            voice,
+            &name,
+            color,
+            crate::app::narrator_picker::PickerKind::Inspector,
+            current.is_some() && !mixed_identity,
+        );
+        let picker = ui.interact(
+            voice,
+            ui.id().with("inspector-voice"),
+            if voice_enabled {
+                Sense::click()
             } else {
-                self.narrator_name(&key)
-            },
-            16.0,
-            if mixed_identity {
-                style::TEXT
-            } else {
-                self.narrator_color(&key)
+                Sense::hover()
             },
         );
-        style::draw_icon(
-            ui,
-            Pos2::new(voice.right() - 9.0, voice.center().y),
-            Icon::Chevron,
-            style::TEXT,
-        );
-        if ui
-            .interact(
-                voice,
-                ui.id().with("inspector-voice"),
-                if voice_enabled {
-                    Sense::click()
-                } else {
-                    Sense::hover()
-                },
-            )
-            .clicked()
-        {
+        picker.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, voice_enabled, &name)
+        });
+        if picker.clicked() {
             crate::app::narrator_picker::remember_anchor(
                 ui.ctx(),
                 voice,
@@ -245,7 +243,7 @@ impl EditorApp {
             let mixed = selected
                 .iter()
                 .any(|&index| !read(&self.project.blocks[index].parameters).same_number(current));
-            let response = style::nonnegative(ui, field == 0 || field == 3, |ui| {
+            let response = style::scalar_control(ui, field == 0 || field == 3, |ui| {
                 style::parameter_row_mixed(
                     ui,
                     ("setting", &selected_ids, field),

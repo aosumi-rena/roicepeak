@@ -1,11 +1,13 @@
-//! Toolbar controls and layout.
 use crate::app::{
     document::timestamp,
     editor::{EditorApp, Popup},
     shortcuts::Command,
     style::{self, Icon},
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Rect, Sense, Vec2};
+
+#[path = "toolbar_volume.rs"]
+mod output_volume;
 
 impl EditorApp {
     pub(crate) fn toolbar(&mut self, ui: &mut egui::Ui, rect: Rect) {
@@ -129,44 +131,11 @@ impl EditorApp {
                 self.command(command, ui.ctx());
             }
         }
-        if rect.width() > 1130.0 {
-            style::label(
-                ui,
-                Pos2::new(rect.right() - 196.0, bar.center().y),
-                self.tr("音量", "Volume"),
-                14.0,
-                Color32::WHITE,
-            );
-            let rail = Rect::from_min_size(
-                Pos2::new(rect.right() - 108.0, bar.center().y - 6.0),
-                Vec2::new(84.0, 12.0),
-            );
-            let response = ui.interact(
-                rail.expand(6.0),
-                ui.id().with("master-volume"),
-                Sense::click_and_drag(),
-            );
-            if response.dragged() || response.clicked() {
-                if let Some(p) = response.interact_pointer_pos() {
-                    self.global_volume =
-                        ((p.x - rail.left()) / rail.width() * 100.0).clamp(0.0, 100.0);
-                }
-            }
-            let x = rail.left() + self.global_volume / 100.0 * rail.width();
-            ui.painter().line_segment(
-                [rail.left_center(), rail.right_center()],
-                Stroke::new(1.5, Color32::WHITE),
-            );
-            ui.painter().circle_stroke(
-                Pos2::new(x, rail.center().y),
-                7.0,
-                Stroke::new(1.5, Color32::WHITE),
-            );
-        }
+        let label = self.tr("音量", "Volume");
+        output_volume::show(ui, bar, label, &mut self.global_volume);
     }
 }
 
-/// Toolbar control center.
 pub(crate) fn origin(width: f32) -> f32 {
     ((width - 776.0) / 2.0).trunc()
 }

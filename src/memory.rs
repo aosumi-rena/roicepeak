@@ -1,4 +1,3 @@
-//! Saturating retained-heap charges, excluding each owner's inline storage.
 use std::{
     collections::{BTreeMap, HashMap},
     hash::BuildHasher,
@@ -52,7 +51,6 @@ pub(crate) fn btree<K: Ord, V>(
     key_heap: impl Fn(&K) -> usize,
     value_heap: impl Fn(&V) -> usize,
 ) -> usize {
-    // Reserve a complete maximum-fanout node per live entry, including edges.
     let node = sum([
         size_of::<(K, V)>().saturating_mul(11),
         size_of::<usize>().saturating_mul(16),

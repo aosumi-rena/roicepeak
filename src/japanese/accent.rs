@@ -1,4 +1,3 @@
-//! Dictionary accent metadata, phrase formation and compound accent arithmetic.
 use super::Word;
 use crate::{Result, invalid};
 
@@ -37,7 +36,6 @@ fn connection(input: &str, context: &str) -> Result<Connection> {
     if input.is_empty() || input == "*" {
         return Ok(result);
     }
-    // Commas inside a code do not start a new clause.
     let mut rest = input;
     while !rest.is_empty() {
         rest = rest.trim_start_matches([',', ' ', '\t']);

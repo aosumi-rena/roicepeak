@@ -24,7 +24,7 @@ impl EditorApp {
         } else {
             body.bottom()
         };
-        let surface = Rect::from_min_max(body.min, Pos2::new(right + 5.0, bottom));
+        let surface = Rect::from_min_max(body.min, Pos2::new(right + 3.0, bottom));
         let response = ui.interact(surface, focus_id(), Sense::drag());
         if self.project.blocks.is_empty() {
             ui.painter().text(
@@ -74,10 +74,11 @@ impl EditorApp {
             self.scroll = (self.scroll - scroll).max(0.0);
         }
         let mut content_bottom = body.top() + 24.0;
+        let em = script_layout::font_em(self.font_points);
         self.script_metrics.prepare(
             ui,
             right - body.left() - 59.0,
-            self.font_points,
+            em,
             self.project.blocks.len(),
         );
         let geometries: Vec<_> = self
@@ -131,7 +132,7 @@ impl EditorApp {
                 ui,
                 &self.project.blocks[index].text,
                 editor.width() - f32::from(inset.left) - f32::from(inset.right),
-                self.font_points,
+                em,
                 style::TEXT,
             );
             let origin = editor.min + Vec2::new(f32::from(inset.left), f32::from(inset.top));
@@ -144,6 +145,9 @@ impl EditorApp {
                     .clamp(0.0, max_scroll);
             }
         }
+        let viewport = Rect::from_min_max(surface.min, Pos2::new(right + 19.0, bottom));
+        self.scroll =
+            crate::app::inspector_scroll::script_bar(ui, viewport, max_scroll, self.scroll);
         let preview = rectangle::update(self, ui, &response, &geometries);
         let strides: Vec<_> = geometries.iter().map(|geometry| geometry.stride).collect();
         let old_clip = ui.clip_rect();
@@ -192,11 +196,17 @@ impl EditorApp {
             }
             let narrator = self.narrator_name(&self.project.blocks[index].narrator);
             let voice_rect = geometry.narrator;
-            self.paint_avatar(
-                ui,
-                &self.project.blocks[index].narrator,
-                Rect::from_min_size(voice_rect.min, Vec2::splat(32.0)),
-            );
+            let avatar_size = voice_rect.width().min(voice_rect.height());
+            if avatar_size > 0.0 {
+                self.paint_avatar(
+                    ui,
+                    &self.project.blocks[index].narrator,
+                    Rect::from_center_size(
+                        voice_rect.left_center() + Vec2::new(avatar_size * 0.5, 0.0),
+                        Vec2::splat(avatar_size),
+                    ),
+                );
+            }
             let select = ui.interact(rect, ui.id().with(("block", block_id)), Sense::click());
             if select.clicked() {
                 let modifiers = ui.input(|input| input.modifiers);
@@ -227,35 +237,29 @@ impl EditorApp {
             }
             crate::app::timestamp_popup::button(ui, block, geometry.timestamp, narrator_color);
             let voice = voice_rect;
-            style::label(
+            crate::app::narrator_picker::caption::show(
                 ui,
-                voice.min + Vec2::new(40.0, 16.0),
-                narrator,
-                16.0,
+                voice,
+                &narrator,
                 narrator_color,
+                crate::app::narrator_picker::PickerKind::Block,
+                !block.narrator.identity.is_empty(),
             );
-            style::draw_icon(
-                ui,
-                voice.right_center() - Vec2::new(8.0, 0.0),
-                Icon::Chevron,
-                style::TEXT,
+            let picker = ui.interact(
+                voice,
+                ui.id().with(("block-voice", block.id)),
+                Sense::click(),
             );
-            if ui
-                .interact(
-                    voice,
-                    ui.id().with(("block-voice", block.id)),
-                    Sense::click(),
-                )
-                .clicked()
-            {
+            picker.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), &narrator)
+            });
+            if picker.clicked() {
                 crate::app::narrator_picker::remember_block_anchor(ui.ctx(), voice, block.id);
                 select_voice = true;
             }
-            let em = self.font_points;
             let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
                 script_layout::layout(ui, text.as_str(), wrap_width, em, style::TEXT)
             };
-            // Modified Return inserts a line break.
             let modifiers = ui.input(|input| {
                 input
                     .events
@@ -361,15 +365,6 @@ impl EditorApp {
                 {
                     split_text = Some((index, usize::from(range.primary.index)));
                 }
-            }
-            if active {
-                style::label(
-                    ui,
-                    Pos2::new(rect.right() - 91.0, rect.bottom() - 25.0),
-                    block.text.chars().count().to_string(),
-                    11.0,
-                    style::TEXT,
-                );
             }
             if current
                 && style::icon_state(

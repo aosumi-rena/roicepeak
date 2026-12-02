@@ -1,5 +1,3 @@
-//! LF shape transfer with separate float32 and float64 stages.
-
 pub(super) fn transfer(logit: f32, tension: f32, fused: bool) -> f32 {
     let exponential = super::response_exp::exponential(-logit, fused);
     let denominator = exponential + 1.0f32;

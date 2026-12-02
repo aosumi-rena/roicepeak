@@ -1,5 +1,3 @@
-//! Ordered scalar butterflies for sixteen complex values.
-
 pub(super) fn apply(values: &[f32; 32]) -> [f32; 32] {
     let [
         x0,

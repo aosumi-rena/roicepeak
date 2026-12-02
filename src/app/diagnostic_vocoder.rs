@@ -122,7 +122,7 @@ pub(super) fn run(args: &[OsString]) -> Result<(), String> {
         "physical_sha256":crate::app::hex::encode(&Sha256::digest(&physical_bytes)),
         "physical_frames":physical.rows(),"excitation_log_gain_bits":log_gain.to_bits(),
         "excitation_gain_bits":window.gain.to_bits(),"fused":window.fused,
-        "elapsed_seconds":elapsed,"stages":stages,"native_parity_qualified":false})
+        "elapsed_seconds":elapsed,"stages":stages})
     );
     Ok(())
 }

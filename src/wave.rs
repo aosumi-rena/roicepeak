@@ -1,4 +1,3 @@
-//! Uncompressed RIFF/WAVE export with explicit quantization and no normalization.
 use crate::{Result, invalid, tensor::Tensor};
 use std::io::Write;
 #[derive(Clone, Copy, Debug)]

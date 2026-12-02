@@ -373,7 +373,6 @@ pub(super) fn render(
     let packet_allocation_limit = if intermediates {
         None
     } else {
-        // Retain one PCM result and reuse the allocation allowance for packet scratch.
         budget.spend(0, physical.rows() * dsp::HOP)?;
         Some(budget.output_elements)
     };

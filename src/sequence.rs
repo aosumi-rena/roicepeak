@@ -1,4 +1,3 @@
-//! Checked time/channel assembly shared by speech stages.
 use crate::{Result, graph::Budget, invalid, tensor::Tensor};
 
 pub fn concatenate(parts: &[&Tensor], budget: &mut Budget) -> Result<Tensor> {

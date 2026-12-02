@@ -1,4 +1,3 @@
-//! Dictionary-only preparation of the canonical native Save snapshot.
 use crate::app::{
     dictionary,
     document::{Project, SentenceState, WordState, alignment, ssml, state},

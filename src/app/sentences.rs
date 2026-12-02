@@ -1,4 +1,3 @@
-//! Sentence ranges in the original block text.
 use roicepeak::speech_frontend::Language;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -48,7 +47,6 @@ fn extra_delimiters(language: &str) -> &[&str] {
     }
 }
 
-/// Sentence range in the original block text.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SentenceRef {
     pub index: usize,

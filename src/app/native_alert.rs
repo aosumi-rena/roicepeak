@@ -1,4 +1,3 @@
-//! Shared editor confirmation and message dialogs.
 use crate::app::style;
 use eframe::egui::{self, Color32, Id, Rect, Sense, Stroke, StrokeKind, Vec2};
 
@@ -250,12 +249,6 @@ pub(crate) fn end(ctx: &egui::Context, id: Id) {
     let state_id = id.with("focus");
     if let Some(state) = ctx.data(|data| data.get_temp::<Focus>(state_id)) {
         ctx.data_mut(|data| data.remove::<Focus>(state_id));
-        ctx.memory_mut(|memory| {
-            if let Some(previous) = state.previous {
-                memory.request_focus(previous);
-            } else {
-                memory.surrender_focus(id.with("keyboard"));
-            }
-        });
+        crate::app::focus::restore(ctx, id.with("keyboard"), state.previous);
     }
 }

@@ -7,7 +7,6 @@ pub(super) fn apply(kind: Kind, values: &mut [f32]) -> bool {
     if Arithmetic::detected() != Arithmetic::Fused {
         return false;
     }
-    // Feature detection precedes both vector variants.
     unsafe {
         match kind {
             Kind::Tanh => run::<true>(kind, values),
@@ -45,7 +44,6 @@ unsafe fn run<const TANH: bool>(kind: Kind, values: &mut [f32]) {
     };
     let (groups, tail) = values.as_chunks_mut::<4>();
     for group in groups {
-        // The load and store stay within one four-element array.
         unsafe {
             let lanes = _mm_loadu_ps(group.as_ptr());
             _mm_storeu_ps(group.as_mut_ptr(), evaluate(lanes));

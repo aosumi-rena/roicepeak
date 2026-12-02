@@ -1,4 +1,8 @@
-use crate::app::{dialog_controls, editor::EditorApp, style};
+use crate::app::{
+    dialog_controls,
+    editor::{EditorApp, script_layout},
+    style,
+};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 
 fn control(origin: Pos2, top: f32, height: f32) -> Rect {
@@ -209,9 +213,12 @@ impl EditorApp {
         let mut draft = ui
             .data_mut(|data| data.get_temp::<String>(draft_id))
             .unwrap_or_else(|| font_caption(self.font_points));
-        if !ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id)) {
+        let editing = ui.memory(|memory| memory.has_focus(id) || memory.had_focus_last_frame(id));
+        if !editing {
             draft = font_caption(self.font_points);
         }
+        let cancel = editing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let response = dialog_controls::text_field(
             ui,
             Rect::from_min_size(origin + Vec2::new(225.0, 96.0), Vec2::new(162.0, 28.0)),
@@ -220,8 +227,6 @@ impl EditorApp {
             "",
             true,
         );
-        let cancel = response.has_focus()
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         let enter = response.has_focus()
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
         if cancel {
@@ -229,35 +234,35 @@ impl EditorApp {
             response.surrender_focus();
         } else if response.lost_focus() || enter {
             let text = draft.trim();
-            if let Ok(value) = text
-                .strip_suffix("pt")
-                .unwrap_or(text)
-                .trim()
-                .parse::<f32>()
+            if text != font_caption(self.font_points)
+                && let Ok(value) = text
+                    .strip_suffix("pt")
+                    .unwrap_or(text)
+                    .trim()
+                    .parse::<f32>()
+                && value.is_finite()
             {
-                if value.is_finite() {
-                    self.font_points = value.clamp(8.0, 72.0);
-                }
+                self.font_points = value
+                    .round()
+                    .clamp(script_layout::MIN_POINTS, script_layout::MAX_POINTS);
             }
             draft = font_caption(self.font_points);
             if enter {
                 response.surrender_focus();
             }
         }
-        for (x, sign, label) in [(407.0, -1.0, "−"), (438.0, 1.0, "+")] {
-            let enabled = if sign < 0.0 {
-                self.font_points > 8.0
-            } else {
-                self.font_points < 72.0
-            };
+        for (x, next, label) in [
+            (407.0, self.font_points.ceil() - 1.0, "−"),
+            (438.0, self.font_points.floor() + 1.0, "+"),
+        ] {
             if font_step(
                 ui,
                 Rect::from_center_size(origin + Vec2::new(x, 110.0), Vec2::splat(28.0)),
                 id.with(label),
                 label,
-                enabled,
+                (script_layout::MIN_POINTS..=script_layout::MAX_POINTS).contains(&next),
             ) {
-                self.font_points = (self.font_points + sign).clamp(8.0, 72.0);
+                self.font_points = next;
                 draft = font_caption(self.font_points);
                 response.surrender_focus();
             }

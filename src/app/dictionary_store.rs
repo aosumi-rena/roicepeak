@@ -1,4 +1,3 @@
-//! Application-owned dictionary storage, independent of project history.
 use super::{Entry, file};
 use std::{
     fs::{self, OpenOptions},
@@ -82,7 +81,6 @@ impl Store {
         self.snapshot.entries()
     }
 
-    /// Reload on opening the dictionary window; failed reads preserve active data.
     pub(crate) fn reload(&mut self) -> Result<bool, String> {
         let entries = read(&self.path)?;
         if self.entries() == entries.as_slice() {
@@ -94,7 +92,6 @@ impl Store {
         Ok(true)
     }
 
-    /// Encode and persist a complete staged mutation before publishing it.
     pub(crate) fn commit(
         &mut self,
         expected: &Snapshot,

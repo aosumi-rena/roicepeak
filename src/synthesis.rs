@@ -1,4 +1,3 @@
-//! Complete inference from explicit token trees, without automatic bank discovery.
 #[path = "synthesis_query.rs"]
 mod query;
 pub use query::PreparedQuery;
@@ -44,11 +43,9 @@ pub struct Parameters {
     pub invert_intonation: bool,
     pub fixed_seeding: bool,
 }
-/// Explicit edits use encoded phone indices and global syllable slots.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edits {
     pub accent_codes: Option<Vec<u32>>,
-    /// Token/syllable mask: false retains the supplied code, true permits prediction.
     pub predict: Option<Vec<Vec<bool>>>,
     pub seed_variations: Option<Vec<i32>>,
     pub seed_base: i32,
@@ -57,7 +54,6 @@ pub struct Edits {
     pub authored_duration: BTreeMap<usize, DurationEdit>,
     pub intonation_delta: BTreeMap<usize, f32>,
     pub boundary_silence: BoundarySilence,
-    /// Layered controls require neutral scalar parameters.
     pub scalar_layers: Option<ScalarLayers>,
     pub value_policy: crate::scalar_layers::ValuePolicy,
 }
@@ -68,7 +64,6 @@ pub enum DurationEdit {
     Absolute(f64),
 }
 impl Edits {
-    /// Retained heap charge, excluding the inline Edits itself.
     pub fn estimated_bytes(&self) -> usize {
         use crate::memory as m;
         m::sum([
@@ -90,12 +85,10 @@ impl DurationEdit {
     }
 }
 
-/// Application behavior is explicit so direct model inference stays unchanged.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BoundarySilence {
     #[default]
     Predicted,
-    /// Default sentence boundary pauses.
     NativeEditorDefault,
 }
 impl Default for Parameters {
@@ -133,32 +126,26 @@ pub struct Render {
     pub encoded: Encoded,
     pub raw_query_durations: Vec<f32>,
     pub raw_query_intonation: Vec<f32>,
-    /// Interior query phones, before frame quantization, in encoded order.
     pub phone_timing: Vec<PhoneTiming>,
     pub stages: BTreeMap<&'static str, Tensor>,
     pub timings: Option<RenderTimings>,
 }
-/// Controlled query time, separate from physical frame/sample boundaries.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhoneTiming {
     pub index: usize,
     pub start: f64,
     pub duration: f64,
 }
-/// Acoustic controls and the corresponding pre-frame query timing metadata.
 pub struct Controls {
     pub values: Tensor,
     pub phone_timing: Vec<PhoneTiming>,
 }
-/// Wall-clock attribution for one core render, without text analysis or model loading.
 #[derive(Clone, Debug, Default)]
 pub struct RenderTimings {
     pub encoding: Duration,
     pub language: Duration,
-    /// Includes prediction-mask preparation and style mixing before prosody.
     pub prosody: Duration,
     pub controls: Duration,
-    /// Includes the acoustic-stage outputs and aperiodicity adjustment.
     pub acoustic: Duration,
     pub vocoder_and_gain: Duration,
     pub total: Duration,
@@ -208,7 +195,6 @@ impl Synthesizer {
     ) -> Result<Render> {
         self.run_edited_impl(tokens, weights, params, edits, budget, false)
     }
-    /// Render with stage timings; synthesis operations and arithmetic are unchanged.
     pub fn run_edited_profiled(
         &self,
         tokens: &[Token],
@@ -602,7 +588,6 @@ fn prepare_controls(
         .scalar_layers
         .map(|layers| layers.resolve_with_policy(edits.value_policy))
         .transpose()?;
-    // Positive editor adjustments raise pitch.
     let adjustment_direction = if scalar_layers.is_some() && !params.invert_intonation {
         -1.0
     } else {
@@ -655,7 +640,6 @@ fn prepare_controls(
         frames[*phone] = count as f32;
     }
     if edits.boundary_silence == BoundarySilence::NativeEditorDefault {
-        // Replace the leading duration after control edits, before acoustics.
         if period.to_bits() != 0.005f32.to_bits()
             || x.symbols.first().map(String::as_str) != Some("sil")
             || x.nucleus.first() != Some(&false)
@@ -669,7 +653,6 @@ fn prepare_controls(
         }
         let leading_seconds = f32::from_bits(0x3d4c_cccd);
         frames[0] = (f64::from(leading_seconds) / f64::from(period) + 0.5).floor() as f32;
-        // Keep boundary seconds independent of frame rounding.
         seconds[0] = leading_seconds;
     }
     let mut user = vec![0.5f32; slots];
@@ -685,7 +668,6 @@ fn prepare_controls(
     for (slot, value) in &edits.pitch {
         user[*slot] = *value;
     }
-    // Uncarried curve slots remain neutral.
     if !edits.pitch.is_empty() {
         for (i, r) in x.references.iter().enumerate() {
             if x.nucleus[i] {

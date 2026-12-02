@@ -1,5 +1,3 @@
-//! Fixed eight-complex butterflies with individually rounded arithmetic.
-
 pub(super) fn ordinary(values: &[f32; 16]) -> [f32; 16] {
     let [
         x0,

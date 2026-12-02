@@ -1,7 +1,6 @@
 const MULTIPLIER: u64 = 0x5851_f42d_4c95_7f2d;
 const INCREMENT: u64 = 0x1405_7b7e_f767_814f;
 
-/// PCG32 with Ziggurat normal sampling.
 pub(super) struct PcgNormal {
     state: u64,
 }

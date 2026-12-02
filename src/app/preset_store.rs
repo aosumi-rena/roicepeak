@@ -1,4 +1,3 @@
-//! Ordered user presets belonging exclusively to this editor.
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -135,7 +134,6 @@ impl Store {
             fs::rename(&temporary, &destination)
                 .map_err(|e| format!("Cannot commit emotion presets: {e}"))
         })();
-        // Only this invocation's failed temporary file may be removed.
         if result.is_err() && created {
             let _ = fs::remove_file(&temporary);
         }

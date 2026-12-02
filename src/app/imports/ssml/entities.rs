@@ -1,4 +1,3 @@
-//! Source-level DTD tokens and bounded textual entity expansion.
 use std::cell::Cell;
 
 const MAX_TOKENS: usize = 250_000;
@@ -32,7 +31,6 @@ impl Entities {
             tokens,
             work: Cell::new(0),
         };
-        // Inserted tokens are not revisited by this backward pass.
         for index in (0..result.tokens.len()).rev() {
             let token = &result.tokens[index];
             if let Some(name) = token

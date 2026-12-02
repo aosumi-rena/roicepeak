@@ -1,4 +1,3 @@
-//! Ordered speech blocks and pronunciation chunks from an SSML document.
 mod entities;
 mod number;
 mod xml;
@@ -22,7 +21,6 @@ pub struct Chunk {
     pub surface: String,
     pub ph: String,
     pub reading: SsmlReading,
-    /// Bytes in the assembled display text, before sentence annotation matching.
     pub display_bytes: Range<usize>,
 }
 

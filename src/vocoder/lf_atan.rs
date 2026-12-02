@@ -1,4 +1,3 @@
-//! Finite F32 complex arguments with ordered F64 reduction.
 mod table;
 
 const LARGE_CUBIC: f64 = f64::from_bits(0x3fd5_5555_5555_0877);

@@ -1,4 +1,3 @@
-//! Authoring state is independent of derived timeline phone cells.
 use super::{Segment, alignment};
 use roicepeak::{
     japanese::Analysis,
@@ -59,6 +58,8 @@ pub struct PhoneState {
 pub struct MoraState {
     pub reading: String,
     pub code: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reading_accent: Option<std::num::NonZeroU32>,
     pub prediction_eligible: bool,
     pub accent_edited: bool,
     pub intonation_delta: f32,
@@ -223,6 +224,7 @@ impl WordState {
                 .map(|(s, eligible)| MoraState {
                     reading: s.reading.clone(),
                     code: s.code,
+                    reading_accent: None,
                     prediction_eligible: *eligible,
                     accent_edited: false,
                     intonation_delta: 0.0,
@@ -273,6 +275,14 @@ impl WordState {
     }
 }
 impl MoraState {
+    pub(crate) fn authored_code(&self) -> u32 {
+        if self.accent_edited {
+            self.code
+        } else {
+            self.reading_accent.map_or(self.code, |code| code.get())
+        }
+    }
+
     pub fn duration_mode(&self, language: u32) -> Option<DurationMode> {
         self.phones
             .iter()
@@ -376,14 +386,12 @@ pub fn pronunciation_query(
         let index = ni[b];
         let new = &fresh[index];
         if old.pronunciation_edited && old.language == new.language {
-            tokens[index] = Token {
-                text: new.surface.clone(),
-                language: new.language,
-                pos: new.pos,
-                syllables: old.token().syllables,
-            };
             pronunciation[index].morae = old.morae.clone();
             pronunciation[index].pronunciation_edited = true;
+            for mora in &mut pronunciation[index].morae {
+                mora.code = mora.authored_code();
+            }
+            tokens[index] = pronunciation[index].token();
             predict[index] = old
                 .morae
                 .iter()
@@ -449,6 +457,13 @@ fn retain(old: &WordState, new: &mut WordState) {
         kept.pos = new.pos;
         kept.language = new.language;
         for (a, b) in kept.morae.iter_mut().zip(&new.morae) {
+            if kept.pronunciation_edited
+                && kept.language == 1
+                && a.prediction_eligible
+                && a.reading_accent.is_none()
+            {
+                a.reading_accent = std::num::NonZeroU32::new(a.code);
+            }
             if !a.accent_edited && (!kept.pronunciation_edited || kept.language == 1) {
                 a.code = b.code;
             }

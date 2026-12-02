@@ -1,4 +1,3 @@
-//! The millisecond integer prefix used for the following speech block.
 pub(super) fn delay(time: Option<&str>) -> f64 {
     let Some(time) = time.filter(|time| time.contains("ms")) else {
         return 0.0;

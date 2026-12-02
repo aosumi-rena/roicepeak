@@ -128,7 +128,6 @@ impl ProgressBasis {
                 .collect();
             let mut reset;
             let placed_block = if selected.is_some() {
-                // Planner reads placement fields only; avoid cloning authored text/words.
                 reset = crate::app::document::Block::new(block.id);
                 reset.offset_mode = OffsetMode::Absolute;
                 reset.offset_seconds = 0.0;

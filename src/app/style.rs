@@ -6,14 +6,14 @@ mod control;
 #[path = "style_range.rs"]
 mod range;
 pub use control::{
-    nonnegative, parameter_row, parameter_row_mixed, parameter_row_padded, set_value_policy,
+    parameter_row, parameter_row_mixed, parameter_row_padded, scalar_control, set_value_policy,
 };
 #[path = "style_button.rs"]
 mod button;
 pub use button::{button_paint, text_button};
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(245, 245, 245);
-pub const BAR: Color32 = Color32::from_rgb(93, 94, 98);
+pub const BAR: Color32 = Color32::from_rgb(95, 95, 102);
 pub const TEXT: Color32 = Color32::from_rgb(99, 99, 99);
 pub const BORDER: Color32 = Color32::from_rgb(210, 210, 210);
 
@@ -72,7 +72,6 @@ pub enum Icon {
     Delete,
     BlockLoop,
     PresetMore,
-    Chevron,
     Close,
     Clear,
     Clock,
@@ -125,38 +124,6 @@ pub fn icon_state(
     }
     crate::app::native_icons::paint(ui, rect, kind, color, selected, over);
     response
-}
-
-pub fn draw_icon(ui: &Ui, c: Pos2, kind: Icon, color: Color32) {
-    if matches!(kind, Icon::Chevron) {
-        // Triangulate the concave chevron from its inward corner.
-        let points = [
-            (1.0, 0.0),
-            (4.0, 2.0),
-            (7.0, 0.0),
-            (8.0, 1.0),
-            (4.5, 4.0),
-            (3.5, 4.0),
-            (0.0, 1.0),
-        ];
-        let mut mesh = egui::Mesh::default();
-        for (x, y) in points {
-            mesh.colored_vertex(c + Vec2::new(x - 4.0, y - 2.0), Color32::from_gray(179));
-        }
-        for [a, b, d] in [[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 6], [1, 6, 0]] {
-            mesh.add_triangle(a, b, d);
-        }
-        ui.painter().add(egui::Shape::mesh(mesh));
-        return;
-    }
-    crate::app::native_icons::paint(
-        ui,
-        Rect::from_center_size(c, Vec2::splat(32.0)),
-        kind,
-        color,
-        false,
-        false,
-    );
 }
 
 pub fn slider_colored(
@@ -323,8 +290,6 @@ fn slider_colored_mixed(
         response.mark_changed();
     }
     let rail = rect.shrink2(Vec2::new(0.0, 1.0));
-    ui.painter()
-        .rect_filled(rail, 2, Color32::from_rgb(246, 246, 246));
     let ratio = display.ratio(*value);
     let x = rail.left() + 10.0 + ratio * (rail.width() - 21.0).max(1.0);
     let origin = if display.min < 0.0 {
@@ -332,26 +297,40 @@ fn slider_colored_mixed(
     } else {
         rail.left()
     };
-    if !mixed {
-        ui.painter().rect_filled(
-            Rect::from_min_max(
-                Pos2::new(origin.min(x), rail.top()),
-                Pos2::new(origin.max(x), rail.bottom()),
-            ),
-            2,
-            if enabled {
-                fill
-            } else {
-                Color32::from_gray(213)
-            },
-        );
-    }
-    ui.painter().rect_stroke(
-        rail,
-        2,
-        Stroke::new(1.0, Color32::from_gray(228)),
-        StrokeKind::Inside,
+    let selected = Rect::from_min_max(
+        Pos2::new(origin.min(x), rail.top()),
+        Pos2::new(origin.max(x), rail.bottom()),
     );
+    let paint_track = |painter: &egui::Painter, color: Color32| {
+        for (top_left, bottom_right, radius, shadow) in [
+            (0.0, 0.0, 4, 25),
+            (0.7, 0.3, 3, 16),
+            (1.5, 0.8, 3, 9),
+            (2.5, 1.3, 2, 4),
+            (3.5, 1.9, 1, 1),
+            (4.5, 2.5, 1, 0),
+        ] {
+            let inset = Rect::from_min_max(
+                rail.min + Vec2::splat(top_left),
+                rail.max - Vec2::splat(bottom_right),
+            );
+            painter.rect_filled(
+                inset,
+                radius,
+                color.blend(Color32::from_black_alpha(shadow)),
+            );
+        }
+    };
+    paint_track(ui.painter(), Color32::from_gray(247));
+    if !mixed && selected.width() > 0.0 {
+        let colored = ui.painter().with_clip_rect(selected);
+        let accent = if enabled {
+            Color32::WHITE.blend(fill)
+        } else {
+            Color32::from_gray(213)
+        };
+        paint_track(&colored, accent);
+    }
     if mixed_caption {
         ui.painter().with_clip_rect(rail).text(
             rail.center(),
@@ -367,19 +346,19 @@ fn slider_colored_mixed(
             x.clamp(rail.left() + 10.0, rail.right() - 11.0),
             rail.center().y,
         ),
-        Vec2::new(20.0, 21.0),
+        Vec2::splat(20.0),
     );
-    ui.painter().rect_filled(
-        thumb.translate(Vec2::new(0.0, 1.0)),
-        2,
-        Color32::from_gray(220),
-    );
-    ui.painter().rect_filled(thumb, 2, Color32::WHITE);
-    ui.painter().rect_stroke(
-        thumb,
-        2,
-        Stroke::new(1.0, Color32::from_gray(208)),
-        StrokeKind::Inside,
-    );
+    let outline = thumb.expand(1.0);
+    let shadow = egui::epaint::Shadow {
+        offset: [0, 1],
+        blur: 8,
+        spread: 0,
+        color: Color32::from_black_alpha(36),
+    };
+    ui.painter().add(shadow.as_shape(outline, 4));
+    ui.painter()
+        .rect_filled(outline, 4, Color32::from_gray(201));
+    ui.painter()
+        .rect_filled(thumb, 3, Color32::from_rgb(253, 253, 255));
     response
 }

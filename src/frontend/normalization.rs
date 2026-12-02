@@ -1,10 +1,8 @@
-//! Preserve raw spellings found in explicit user dictionaries during normalization.
 use super::{Tagger, UserDictionary};
 use crate::{Result, invalid};
 use std::collections::BTreeSet;
 
 impl Tagger {
-    /// Exclude matched user-word prefixes from sentence normalization.
     pub fn normalization_exclusions(
         &self,
         original: &str,

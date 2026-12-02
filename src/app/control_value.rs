@@ -1,4 +1,3 @@
-//! Canonical normalized control values; percentages belong to editor controls.
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::hash::{Hash, Hasher};
 
@@ -35,7 +34,6 @@ impl ControlValue {
     }
 }
 
-// Source identity and history must distinguish every retained native F32 word.
 impl PartialEq for ControlValue {
     fn eq(&self, other: &Self) -> bool {
         self.0.to_bits() == other.0.to_bits()

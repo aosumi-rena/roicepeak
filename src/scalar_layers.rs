@@ -1,4 +1,3 @@
-//! Layered editor controls.
 use crate::{Result, invalid};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +22,16 @@ impl ValuePolicy {
         }
         let (lower, upper) = self.limits(min, max);
         value >= lower && value <= upper
+    }
+
+    pub fn scalar_limits(self, min: f32, max: f32) -> (f32, f32) {
+        let (lower, upper) = self.limits(min, max);
+        (lower.min(min), upper.max(max))
+    }
+
+    pub fn permits_scalar(self, value: f32, min: f32, max: f32) -> bool {
+        let (lower, upper) = self.scalar_limits(min, max);
+        (lower..=upper).contains(&value)
     }
 
     pub fn permits_nonnegative(self, value: f32, min: f32, max: f32) -> bool {
@@ -67,8 +76,8 @@ impl NormalizedScalars {
             .iter()
             .any(|value| !value.is_finite())
             || !policy.permits_nonnegative(self.speed, 0.5, 2.0)
-            || !policy.permits(self.pitch, -1.5, 1.5)
-            || !policy.permits(self.pause, 0.5, 2.0)
+            || !policy.permits_scalar(self.pitch, -1.5, 1.5)
+            || !policy.permits_scalar(self.pause, 0.5, 2.0)
             || !policy.permits_nonnegative(self.volume, 0.0, 2.0)
         {
             return Err(invalid("normalized scalar layer outside native UI ranges"));
@@ -103,19 +112,16 @@ impl ScalarLayers {
         for layer in [self.block, self.project, self.narrator] {
             layer.validate(policy)?;
         }
-        // Promote each layer separately; do not clamp the combined speed/pause.
         let speed_duration_factor = (1.0 / f64::from(self.block.speed))
             * (1.0 / f64::from(self.project.speed))
             * (1.0 / f64::from(self.narrator.speed));
         let pause_duration_factor = (f64::from(self.block.pause) * f64::from(self.project.pause))
             * f64::from(self.narrator.pause);
-        // Preserve sequential float32 pitch accumulation.
         let semitone = f32::from_bits(0x3daa_aaab);
         let mut pitch_offset = 0.0f32;
         pitch_offset += self.block.pitch * semitone;
         pitch_offset += self.project.pitch * semitone;
         pitch_offset += self.narrator.pitch * semitone;
-        // Preserve the native gain limit unless extensions are enabled.
         let volume_product = (f64::from(self.block.volume) * f64::from(self.project.volume))
             * f64::from(self.narrator.volume);
         let volume_gain = if policy.allow_out_of_range {

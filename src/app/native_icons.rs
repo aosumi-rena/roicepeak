@@ -1,269 +1,124 @@
-//! Editor control glyphs.
-use crate::app::style::{self, Icon};
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Ui, Vec2};
+#[path = "icon_assets.rs"]
+mod assets;
+use crate::app::style::Icon;
+use assets::Asset;
+use eframe::egui::{Color32, Image, Rect, Ui, include_image};
+use std::sync::{Arc, OnceLock};
 
-pub fn paint_dialog(ui: &Ui, rect: Rect, icon: Icon) {
-    paint(ui, rect, icon, style::TEXT, false, false);
+macro_rules! svg {
+    ($name:literal) => {
+        Image::new(include_image!(concat!(
+            "../../assets/icons/",
+            $name,
+            ".svg"
+        )))
+    };
+}
+
+macro_rules! gray_svg {
+    ($name:literal) => {{
+        static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+        let bytes = BYTES.get_or_init(|| {
+            include_str!(concat!("../../assets/icons/", $name, ".svg"))
+                .replace("fill=\"black\"", "fill=\"#666666\"")
+                .into_bytes()
+                .into()
+        });
+        Image::from_bytes(concat!("bytes://icons/gray/", $name, ".svg"), bytes.clone())
+    }};
 }
 
 pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, selected: bool, over: bool) {
-    if !rect.is_positive() {
-        return;
-    }
-    let painter = ui.painter().with_clip_rect(rect);
-    let color = if ui.is_enabled() {
-        color
-    } else {
-        color.gamma_multiply(0.35)
-    };
-    let mode = matches!(icon, Icon::Accent | Icon::Intonation | Icon::Duration);
-    if mode {
-        let fill = match (selected, over && ui.is_enabled()) {
-            (true, true) => Color32::from_gray(112),
-            (true, false) => style::BAR,
-            (false, true) => Color32::from_gray(232),
-            (false, false) => style::BACKGROUND,
-        };
-        painter.rect(
-            rect.shrink(1.0),
-            4,
-            fill,
-            Stroke::new(1.0, style::BORDER),
-            StrokeKind::Inside,
-        );
-    }
-    let size = rect.width().min(rect.height());
-    let scale = if matches!(icon, Icon::Person) {
-        size
-    } else {
-        size.min(24.0)
-    } / 24.0;
-    let g = Glyph {
-        painter,
-        origin: rect.center() - Vec2::splat(12.0 * scale),
-        scale,
-        color,
-    };
-    match icon {
-        Icon::Menu | Icon::PresetMore => {
-            for y in [6.0, 12.0, 18.0] {
-                g.dot([12.0, y], 1.5);
-            }
-        }
-        Icon::Book => {
-            g.outline([5.0, 4.0], [19.0, 20.0], 2.0);
-            g.line(&[[8.0, 5.0], [8.0, 19.0]]);
-            g.line(&[[11.0, 8.0], [16.0, 8.0]]);
-            g.line(&[[11.0, 12.0], [16.0, 12.0]]);
-        }
-        Icon::Find => {
-            g.circle([10.0, 10.0], 5.5);
-            g.line(&[[14.0, 14.0], [19.0, 19.0]]);
-        }
-        Icon::Speed => {
-            g.line(&[
-                [4.0, 17.0],
-                [4.6, 12.5],
-                [7.5, 8.5],
-                [12.0, 7.0],
-                [16.5, 8.5],
-                [19.4, 12.5],
-                [20.0, 17.0],
-            ]);
-            g.line(&[[12.0, 16.0], [16.0, 11.0]]);
-            g.dot([12.0, 16.0], 1.5);
-        }
-        Icon::Pitch => {
-            g.line(&[[9.0, 17.0], [9.0, 6.0], [18.0, 4.0], [18.0, 15.0]]);
-            g.dot([7.5, 17.5], 2.5);
-            g.dot([16.5, 15.5], 2.5);
-        }
-        Icon::Pause => {
-            g.clock([8.0, 9.0], 4.5);
-            g.line(&[[12.0, 17.0], [19.0, 17.0]]);
-            g.line(&[[15.0, 13.0], [19.0, 13.0]]);
-        }
-        Icon::Volume => {
-            g.polygon(&[
-                [4.0, 9.0],
-                [7.0, 9.0],
-                [12.0, 5.0],
-                [12.0, 19.0],
-                [7.0, 15.0],
-                [4.0, 15.0],
-            ]);
-            g.line(&[[15.0, 9.0], [16.0, 10.5], [16.0, 13.5], [15.0, 15.0]]);
-            g.line(&[
-                [17.5, 6.5],
-                [19.5, 9.0],
-                [20.0, 12.0],
-                [19.5, 15.0],
-                [17.5, 17.5],
-            ]);
-        }
-        Icon::Emotion => {
-            g.circle([12.0, 12.0], 8.0);
-            g.dot([9.0, 10.0], 1.0);
-            g.dot([15.0, 10.0], 1.0);
-            g.line(&[
-                [8.5, 14.0],
-                [10.0, 15.5],
-                [12.0, 16.0],
-                [14.0, 15.5],
-                [15.5, 14.0],
-            ]);
-        }
-        Icon::Previous | Icon::Next => {
-            let mirror = |x| {
-                if matches!(icon, Icon::Previous) {
-                    24.0 - x
-                } else {
-                    x
-                }
-            };
-            g.polygon(&[
-                [mirror(6.0), 5.0],
-                [mirror(16.0), 12.0],
-                [mirror(6.0), 19.0],
-            ]);
-            g.line(&[[mirror(18.0), 5.0], [mirror(18.0), 19.0]]);
-        }
-        Icon::Play => g.polygon(&[[7.0, 4.5], [20.0, 12.0], [7.0, 19.5]]),
-        Icon::Loop | Icon::BlockLoop => {
-            g.line(&[[5.0, 11.0], [5.0, 9.0], [7.0, 7.0], [19.0, 7.0]]);
-            g.line(&[[16.0, 4.0], [19.0, 7.0], [16.0, 10.0]]);
-            g.line(&[[19.0, 13.0], [19.0, 15.0], [17.0, 17.0], [5.0, 17.0]]);
-            g.line(&[[8.0, 14.0], [5.0, 17.0], [8.0, 20.0]]);
-        }
-        Icon::Undo | Icon::Redo => {
-            let mirror = |x| {
-                if matches!(icon, Icon::Redo) {
-                    24.0 - x
-                } else {
-                    x
-                }
-            };
-            g.line(&[[mirror(8.0), 5.0], [mirror(4.0), 9.0], [mirror(8.0), 13.0]]);
-            g.line(&[
-                [mirror(4.0), 9.0],
-                [mirror(14.0), 9.0],
-                [mirror(18.0), 11.0],
-                [mirror(19.0), 14.0],
-                [mirror(17.0), 17.0],
-                [mirror(13.0), 19.0],
-            ]);
-        }
+    let over = over && ui.is_enabled();
+    let asset = match icon {
+        Icon::Menu => Asset::natural(svg!("menu"), 19., 18.)
+            .bounds([8., 3., 4., 13.], [8.39648, 3., 3.00002, 13.]),
+        Icon::Book => Asset::natural(svg!("dictionary"), 19., 18.)
+            .bounds([2., 1., 15., 17.], [2.89648, 1.5, 14.00002, 16.]),
+        Icon::Find => Asset::natural(svg!("search"), 24., 24.)
+            .bounds([3., 4., 17., 17.], [3., 4., 16.0938, 16.125]),
+        Icon::Volume => Asset::natural(svg!("volume"), 33., 32.)
+            .bounds([7., 8., 18., 16.], [7.09277, 8.9375, 17.00003, 14.1563]),
+        Icon::Loop => Asset::natural(svg!("loop"), 24., 24.)
+            .bounds([2., 2., 20., 21.], [2.5, 2.16992, 19., 20.41018]),
+        Icon::Speed => Asset::natural(svg!("speed"), 32., 32.),
+        Icon::Pitch => Asset::natural(svg!("pitch"), 32., 32.),
+        Icon::Pause => Asset::natural(svg!("pause-length"), 32., 32.),
+        Icon::Emotion => Asset::natural(svg!("emotion"), 32., 32.),
+        Icon::Previous => Asset::natural(svg!("rewind"), 32., 32.),
+        Icon::Play => Asset::natural(svg!("play"), 32., 32.),
+        Icon::Next => Asset::natural(svg!("forward"), 32., 32.),
+        Icon::Undo => Asset::natural(svg!("undo"), 32., 32.),
+        Icon::Redo => Asset::natural(svg!("redo"), 32., 32.),
         Icon::Delete => {
-            g.line(&[[5.0, 7.0], [19.0, 7.0]]);
-            g.line(&[[9.0, 7.0], [9.0, 4.0], [15.0, 4.0], [15.0, 7.0]]);
-            g.line(&[[7.0, 7.0], [8.0, 20.0], [16.0, 20.0], [17.0, 7.0]]);
-            g.line(&[[12.0, 10.0], [12.0, 17.0]]);
+            Asset::natural(svg!("delete"), 14., 17.).bounds([0., 0., 14., 17.], [0., 0.5, 14., 16.])
         }
-        Icon::Accent => {
-            g.line(&[
-                [5.0, 14.0],
-                [10.0, 14.0],
-                [10.0, 8.0],
-                [17.0, 8.0],
-                [17.0, 16.0],
-                [20.0, 16.0],
-            ]);
-            g.dot([5.0, 14.0], 1.5);
-            g.dot([20.0, 16.0], 1.5);
+        Icon::BlockLoop => Asset::natural(svg!("block-loop"), 24., 24.)
+            .bounds([4., 3., 16., 18.], [4., 3.5078125, 16., 16.984362]),
+        Icon::PresetMore => Asset::natural(gray_svg!("preset-more"), 24., 24.)
+            .bounds([10., 5., 4., 13.], [10.5, 5., 3., 13.]),
+        Icon::Accent => Asset::mode(
+            [
+                svg!("accent"),
+                svg!("accent-hover"),
+                svg!("accent-selected"),
+                svg!("accent-selected-hover"),
+            ],
+            selected,
+            over,
+        ),
+        Icon::Intonation => Asset::mode(
+            [
+                svg!("intonation"),
+                svg!("intonation-hover"),
+                svg!("intonation-selected"),
+                svg!("intonation-selected-hover"),
+            ],
+            selected,
+            over,
+        ),
+        Icon::Duration => Asset::mode(
+            [
+                svg!("duration"),
+                svg!("duration-hover"),
+                svg!("duration-selected"),
+                svg!("duration-selected-hover"),
+            ],
+            selected,
+            over,
+        ),
+        Icon::Person => Asset::natural(svg!("portrait-placeholder"), 40., 57.),
+        Icon::Close => {
+            return Asset::natural(svg!("portrait-close"), 32., 32.).paint(ui, rect, color);
         }
-        Icon::Intonation => {
-            g.line(&[
-                [5.0, 17.0],
-                [7.0, 13.5],
-                [10.0, 11.0],
-                [14.0, 9.5],
-                [19.0, 6.5],
-            ]);
-            g.dot([5.0, 17.0], 1.7);
-            g.dot([19.0, 6.5], 1.7);
+        Icon::Clear => {
+            return Asset::natural(svg!("clear"), 24., 24.).paint(
+                ui,
+                rect,
+                Color32::from_gray(102),
+            );
         }
-        Icon::Duration => {
-            g.outline([9.0, 5.0], [15.0, 19.0], 1.0);
-            g.line(&[[6.0, 8.0], [3.0, 12.0], [6.0, 16.0]]);
-            g.line(&[[18.0, 8.0], [21.0, 12.0], [18.0, 16.0]]);
-        }
-        Icon::Close | Icon::Clear => {
-            if matches!(icon, Icon::Clear) {
-                g.circle([12.0, 12.0], 8.0);
-            }
-            g.line(&[[8.5, 8.5], [15.5, 15.5]]);
-            g.line(&[[15.5, 8.5], [8.5, 15.5]]);
-        }
-        Icon::Clock => g.clock([12.0, 12.0], 7.0),
-        Icon::Up => g.line(&[[5.0, 15.0], [12.0, 8.5], [19.0, 15.0]]),
-        Icon::Down => g.line(&[[5.0, 9.0], [12.0, 15.5], [19.0, 9.0]]),
-        Icon::Person => {
-            g.circle([12.0, 7.0], 4.0);
-            g.line(&[
-                [4.0, 21.0],
-                [4.0, 18.0],
-                [5.5, 15.5],
-                [8.5, 14.0],
-                [15.5, 14.0],
-                [18.5, 15.5],
-                [20.0, 18.0],
-                [20.0, 21.0],
-            ]);
-        }
-        Icon::Chevron => g.line(&[[7.0, 10.0], [12.0, 14.0], [17.0, 10.0]]),
-    }
+        Icon::Clock => Asset::natural(svg!("clock"), 14., 14.),
+        Icon::Up => Asset::natural(svg!("chevron-up"), 24., 24.)
+            .bounds([5., 7., 14., 9.], [5.234375, 7.7578125, 13.5078, 7.5078373]),
+        Icon::Down => Asset::natural(svg!("chevron-down"), 24., 24.)
+            .bounds([5., 9., 14., 9.], [5.234375, 9.7578125, 13.5078, 7.5078373]),
+    };
+    asset.paint(ui, rect, Color32::WHITE);
 }
 
-struct Glyph {
-    painter: Painter,
-    origin: Pos2,
-    scale: f32,
-    color: Color32,
+pub fn paint_dialog(ui: &Ui, rect: Rect, icon: Icon) {
+    let asset = match icon {
+        Icon::Find => Asset::natural(svg!("dialog-search"), 17., 17.),
+        Icon::Undo => {
+            return Asset::natural(svg!("undo"), 32., 32.).paint(ui, rect, Color32::from_gray(102));
+        }
+        Icon::Close => Asset::natural(svg!("close"), 24., 24.),
+        _ => return paint(ui, rect, icon, Color32::WHITE, false, false),
+    };
+    asset.paint(ui, rect, Color32::WHITE);
 }
 
-impl Glyph {
-    fn point(&self, point: [f32; 2]) -> Pos2 {
-        self.origin + Vec2::from(point) * self.scale
-    }
-    fn stroke(&self) -> Stroke {
-        Stroke::new(1.8 * self.scale, self.color)
-    }
-    fn line(&self, points: &[[f32; 2]]) {
-        self.painter.add(Shape::line(
-            points.iter().map(|&point| self.point(point)).collect(),
-            self.stroke(),
-        ));
-    }
-    fn polygon(&self, points: &[[f32; 2]]) {
-        self.painter.add(Shape::convex_polygon(
-            points.iter().map(|&point| self.point(point)).collect(),
-            self.color,
-            Stroke::NONE,
-        ));
-    }
-    fn circle(&self, center: [f32; 2], radius: f32) {
-        self.painter
-            .circle_stroke(self.point(center), radius * self.scale, self.stroke());
-    }
-    fn dot(&self, center: [f32; 2], radius: f32) {
-        self.painter
-            .circle_filled(self.point(center), radius * self.scale, self.color);
-    }
-    fn outline(&self, min: [f32; 2], max: [f32; 2], radius: f32) {
-        self.painter.rect_stroke(
-            Rect::from_min_max(self.point(min), self.point(max)),
-            (radius * self.scale).round() as u8,
-            self.stroke(),
-            StrokeKind::Inside,
-        );
-    }
-    fn clock(&self, center: [f32; 2], radius: f32) {
-        self.circle(center, radius);
-        let [x, y] = center;
-        self.line(&[
-            [x, y - radius * 0.55],
-            center,
-            [x + radius * 0.4, y + radius * 0.25],
-        ]);
-    }
+pub fn paint_reset(ui: &Ui, rect: Rect) {
+    Asset::natural(gray_svg!("reset"), 12., 13.).paint(ui, rect, Color32::WHITE);
 }

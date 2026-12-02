@@ -64,7 +64,6 @@ pub(super) fn apply_english_stress(
                 (total + adjustable, weighted + adjustable * weight(index))
             });
             if weighted > total {
-                // Keep the word's total duration and its existing minimum vowel frames.
                 let mut position = 0.0;
                 let mut previous = 0.0;
                 for index in nuclei {

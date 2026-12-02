@@ -1,4 +1,3 @@
-//! Device-delivery timing for our own PCM. No callback writes diagnostics or takes a lock.
 use serde::Serialize;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
@@ -24,7 +23,6 @@ pub struct OutputTimings {
     pub source_samples: usize,
     pub device_samples: usize,
     pub resampled: bool,
-    /// First active callback that consumed a source frame, including a silent frame.
     pub first_active_callback_after_load_seconds: Option<f64>,
     pub first_resume_after_load_seconds: Option<f64>,
     pub first_active_callback_after_resume_seconds: Option<f64>,
@@ -42,7 +40,6 @@ impl CallbackTiming {
             first_consumed: AtomicU64::new(0),
         }
     }
-    // Add one so a timestamp exactly at the epoch remains distinct from unset.
     fn stamp(&self) -> u64 {
         self.epoch
             .elapsed()

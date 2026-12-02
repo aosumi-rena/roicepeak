@@ -1,4 +1,3 @@
-//! Export names and sidecars preserve source text and prepared phone timing.
 use super::{Encoding, NamePart, Scope, Settings};
 use crate::app::{document::Project, render::RenderedBlock};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -82,7 +81,6 @@ pub(super) fn plan(
             }
         }
         for path in &paths {
-            // Windows treats these output names without case distinctions.
             if !unique.insert(path.to_string_lossy().to_lowercase()) {
                 return Err(
                     "The naming rule produces duplicate files; include the number field".into(),

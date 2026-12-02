@@ -1,4 +1,3 @@
-//! Independent scalar inference on explicitly supplied plain model graphs.
 #![deny(unsafe_code)]
 
 pub mod acoustic;

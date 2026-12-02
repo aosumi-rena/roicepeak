@@ -1,6 +1,3 @@
-//! Float32 scaled exponential used when converting log-amplitude responses.
-
-/// Evaluate scaled exponentials while preserving signed zero and underflow.
 pub(super) fn scaled_exp(value: f32, scale: f32) -> f32 {
     debug_assert!(value.is_finite() && scale.is_finite());
     if scale == 0.0 {
@@ -52,7 +49,6 @@ fn decompose(value: f32) -> (i32, Option<f32>) {
     (exponent, factor)
 }
 
-// Round subnormal results once, to nearest with ties to even.
 fn scale_binary(value: f32, power: i32) -> f32 {
     let bits = value.to_bits();
     let sign = bits & 0x80000000;
