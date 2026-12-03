@@ -75,26 +75,47 @@ pub(crate) fn show(
             PickerKind::Inspector => label.left() + 10.0 + ink.floor(),
         };
         let y = rect.top() + 4.0 + ((rect.height() - 10.0) * 0.5).floor();
-        let mut mesh = egui::Mesh::default();
-        for (dx, dy) in [
-            (1.0, 0.0),
-            (6.0, 4.0),
-            (11.0, 0.0),
-            (12.0, 1.0),
-            (6.5, 6.0),
-            (5.5, 6.0),
-            (0.0, 1.0),
-        ] {
-            mesh.colored_vertex(
-                pos2(x + dx * arrow_w / 12.0, y + dy),
-                Color32::from_gray(179),
-            );
-        }
-        for [a, b, c] in [[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 6], [1, 6, 0]] {
-            mesh.add_triangle(a, b, c);
-        }
-        ui.painter()
-            .with_clip_rect(rect.intersect(ui.clip_rect()))
-            .add(egui::Shape::mesh(mesh));
+        arrow(ui, rect, x, y, arrow_w);
     }
+}
+
+pub(crate) fn centered(ui: &Ui, rect: Rect, name: &str, color: Color32) {
+    let available = (rect.width() - 36.0).max(1.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(name.into(), style::font(16.0), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(available);
+    let label = ui.painter().layout_job(job);
+    let left = rect.center().x - (label.size().x + 20.0) * 0.5;
+    let x = left + label.size().x + 8.0;
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .galley(
+            pos2(left, rect.center().y - label.size().y * 0.5),
+            label,
+            color,
+        );
+    arrow(ui, rect, x, rect.center().y - 2.0, 12.0);
+}
+
+fn arrow(ui: &Ui, rect: Rect, x: f32, y: f32, arrow_w: f32) {
+    let mut mesh = egui::Mesh::default();
+    for (dx, dy) in [
+        (1.0, 0.0),
+        (6.0, 4.0),
+        (11.0, 0.0),
+        (12.0, 1.0),
+        (6.5, 6.0),
+        (5.5, 6.0),
+        (0.0, 1.0),
+    ] {
+        mesh.colored_vertex(
+            pos2(x + dx * arrow_w / 12.0, y + dy),
+            Color32::from_gray(179),
+        );
+    }
+    for [a, b, c] in [[1, 2, 3], [1, 3, 4], [1, 4, 5], [1, 5, 6], [1, 6, 0]] {
+        mesh.add_triangle(a, b, c);
+    }
+    ui.painter()
+        .with_clip_rect(rect.intersect(ui.clip_rect()))
+        .add(egui::Shape::mesh(mesh));
 }

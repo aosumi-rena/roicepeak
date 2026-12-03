@@ -7,10 +7,15 @@ use std::{
     sync::Arc,
 };
 #[derive(Clone, Debug)]
+pub(super) struct Declaration {
+    pub key: String,
+    pub side_panel_region: Option<[i32; 4]>,
+}
+#[derive(Clone, Debug)]
 pub struct PortraitSources {
     directory: PathBuf,
     metadata: Arc<Vec<u8>>,
-    declarations: BTreeMap<String, String>,
+    declarations: BTreeMap<String, Declaration>,
     default_region: Option<[i32; 4]>,
     identity: u64,
 }
@@ -18,7 +23,7 @@ impl PortraitSources {
     pub(super) fn new(
         root: &resolve::Root,
         metadata: Arc<Vec<u8>>,
-        declarations: BTreeMap<String, String>,
+        declarations: BTreeMap<String, Declaration>,
         default_region: Option<[i32; 4]>,
     ) -> Self {
         let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -36,7 +41,7 @@ impl PortraitSources {
         self.identity
     }
     pub(crate) fn load(&self, engine_key: &str) -> Result<Option<Portrait>, String> {
-        let Some(key) = self.declarations.get(engine_key) else {
+        let Some(declaration) = self.declarations.get(engine_key) else {
             return Ok(None);
         };
         #[derive(Deserialize)]
@@ -56,10 +61,10 @@ impl PortraitSources {
             &root,
             &description.entrance.files,
             &description.entrance.assets,
-            key,
+            &declaration.key,
             16 * 1024 * 1024,
         )?
-        .map(|bytes| portrait(bytes, self.default_region))
+        .map(|bytes| portrait(bytes, self.default_region, declaration.side_panel_region))
         .transpose()
     }
 }
@@ -121,6 +126,7 @@ pub(super) fn load_declared(
 pub(super) fn portrait(
     bytes: Vec<u8>,
     default_region: Option<[i32; 4]>,
+    side_panel_region: Option<[i32; 4]>,
 ) -> Result<Portrait, String> {
     let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
@@ -136,5 +142,6 @@ pub(super) fn portrait(
         bytes: Arc::from(bytes),
         pixel_size: [width, height],
         default_region,
+        side_panel_region,
     })
 }

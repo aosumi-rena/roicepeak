@@ -226,6 +226,7 @@ ROICEPEAK uses the following libraries and assets:
 - Unicode Character Database 13.0.0
 - Carnegie Mellon Pronouncing Dictionary 74790861
 - pinyin-pro phrase readings 0785234b
+- ToJyutping Cantonese character and phrase readings 3.2.0
 - Noto Sans CJK JP Regular
 - Visby Round CF Bold (wordmark artwork)
 
@@ -44472,6 +44473,42 @@ SOFTWARE.
 ```
 
 Exact upstream legal-text source: https://raw.githubusercontent.com/zh-lx/pinyin-pro/0785234b4dc0fa3ea9f244e3d77703b2df6a9db4/LICENSE
+
+## ToJyutping Cantonese character and phrase readings 3.2.0
+
+Declared license: BSD-2-Clause
+
+Source file: `assets/ToJyutping-LICENSE.txt`
+
+```text
+BSD 2-Clause License
+
+Copyright (c) 2024 Cantonese Computational Linguistics Infrastructure Development Workgroup
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+Exact upstream legal-text source: https://raw.githubusercontent.com/CanCLID/ToJyutping/bd0ecd8f16f6c8e6f0a1fa9947955d21f6dd670b/LICENSE
 
 ## Noto Sans CJK JP Regular
 

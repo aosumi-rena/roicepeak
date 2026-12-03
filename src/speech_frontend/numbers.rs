@@ -109,3 +109,75 @@ pub(super) fn scan(source: &str, start: usize) -> Option<Number> {
         percent,
     })
 }
+
+const DIGITS: [char; 10] = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+
+pub(super) fn chinese_text(number: &Number, year: bool) -> String {
+    let mut whole = String::new();
+    if year || number.integer.starts_with('0') || number.integer.len() > 12 {
+        whole.extend(
+            number
+                .integer
+                .bytes()
+                .map(|digit| DIGITS[usize::from(digit - b'0')]),
+        );
+    } else {
+        const PLACES: [char; 3] = ['十', '百', '千'];
+        const GROUPS: [char; 2] = ['万', '亿'];
+        let mut gap = false;
+        for (position, group) in number.integer.as_bytes().rchunks(4).enumerate().rev() {
+            if group.iter().all(|&digit| digit == b'0') {
+                gap = true;
+                continue;
+            }
+            if !whole.is_empty() && (gap || group[0] == b'0') {
+                whole.push('零');
+            }
+            let mut pending_zero = false;
+            let mut started = false;
+            for (index, &digit) in group.iter().enumerate() {
+                let place = group.len() - index - 1;
+                if digit == b'0' {
+                    pending_zero |= started;
+                    continue;
+                }
+                if pending_zero {
+                    whole.push('零');
+                    pending_zero = false;
+                }
+                if !(whole.is_empty() && place == 1 && digit == b'1') {
+                    whole.push(DIGITS[usize::from(digit - b'0')]);
+                }
+                if place > 0 {
+                    whole.push(PLACES[place - 1]);
+                }
+                started = true;
+            }
+            if position > 0 {
+                whole.push(GROUPS[position - 1]);
+            }
+            gap = false;
+        }
+    }
+    let mut reading = String::new();
+    if let Some(sign) = number.sign {
+        reading.push(match sign {
+            Sign::Plus => '正',
+            Sign::Minus => '负',
+        });
+    }
+    if number.percent {
+        reading.push_str("百分之");
+    }
+    reading.push_str(&whole);
+    if !number.fraction.is_empty() {
+        reading.push('点');
+        reading.extend(
+            number
+                .fraction
+                .bytes()
+                .map(|digit| DIGITS[usize::from(digit - b'0')]),
+        );
+    }
+    reading
+}

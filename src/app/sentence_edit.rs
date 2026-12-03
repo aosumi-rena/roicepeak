@@ -1,4 +1,5 @@
 use crate::app::document::WordState;
+use roicepeak::speech_frontend::Language;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -82,7 +83,7 @@ pub(crate) fn validate_word(word: &WordState, budget: &mut ValidationBudget) -> 
         .ok_or("Clipboard mora count limit")?;
     if word.surface.len() > MAX_TEXT_BYTES
         || word.surface.contains('\0')
-        || !(1..=3).contains(&word.language)
+        || Language::from_token_id(word.language).is_none()
         || word.morae.len() > MAX_PHONES
     {
         return Err("Invalid clipboard word".into());

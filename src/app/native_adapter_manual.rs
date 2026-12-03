@@ -3,6 +3,7 @@ use crate::app::document::{
     SentenceState, WordState,
     state::{DurationMode, DurationState, MoraState, PhoneState, WordQueryState},
 };
+use roicepeak::speech_frontend::Language;
 use serde_json::Value;
 
 #[derive(Clone, Debug)]
@@ -67,13 +68,10 @@ pub(super) fn decode(value: &Value, id: u64, path: &str) -> Result<NativeSentenc
             }
             .unsigned()
         };
-        let native_language = unsigned("lang")?;
-        if native_language > 2 {
-            return Err(format!(
-                "{path}/lang: language has no current canonical word representation"
-            ));
-        }
-        let language = native_language + 1;
+        let language = unsigned("lang")?
+            .checked_add(1)
+            .filter(|&id| Language::from_token_id(id).is_some())
+            .ok_or_else(|| format!("{path}/lang: unsupported word language"))?;
         let pe_path = child_path(&path, "pe");
         let pronunciation_edited = Field {
             value: field("pe")?,

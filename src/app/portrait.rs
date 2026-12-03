@@ -18,46 +18,116 @@ pub fn frame(panel: Rect) -> Rect {
     )
 }
 
+fn selected_image<'a>(
+    ctx: &egui::Context,
+    block: Option<usize>,
+    project: &crate::app::document::Project,
+    catalog: &'a crate::app::catalog::Catalog,
+    state: &mut State,
+) -> Option<(&'a Voice, Option<state::Loaded>)> {
+    let block = project.blocks.get(block?)?;
+    let id = &block.narrator.identity;
+    let voice = catalog.identity_source(id)?;
+    let key = state.selected_key(
+        block,
+        voice,
+        catalog.identity_metadata(id)?,
+        project.narrator_settings.get(id),
+    );
+    Some((voice, state.image(ctx, voice, &key)))
+}
+
 pub fn show(app: &mut crate::app::editor::EditorApp, ui: &mut Ui, panel: Rect) -> bool {
-    let voice_and_block = app
-        .selected()
-        .and_then(|index| app.project.blocks.get(index))
-        .and_then(|block| {
-            app.catalog
-                .identity_source(&block.narrator.identity)
-                .zip(app.catalog.identity_metadata(&block.narrator.identity))
-                .map(|(voice, metadata)| (voice, metadata, block))
-        });
-    let closed = if let Some((voice, metadata, block)) = voice_and_block {
-        let emotion = app.portrait_state.selected_key(
-            block,
-            voice,
-            metadata,
-            app.project.narrator_settings.get(&block.narrator.identity),
-        );
-        let image = app.portrait_state.image(ui.ctx(), voice, &emotion);
-        paint(
-            ui,
-            panel,
-            Some(voice),
-            image.as_ref(),
-            &mut app.portrait_state.views,
-            app.locale,
-        )
-    } else {
-        paint(
-            ui,
-            panel,
-            None,
-            None,
-            &mut app.portrait_state.views,
-            app.locale,
-        )
-    };
+    let selected = selected_image(
+        ui.ctx(),
+        app.selected(),
+        &app.project,
+        &app.catalog,
+        &mut app.portrait_state,
+    );
+    let closed = paint(
+        ui,
+        panel,
+        selected.as_ref().map(|(voice, _)| *voice),
+        selected.as_ref().and_then(|(_, image)| image.as_ref()),
+        &mut app.portrait_state.views,
+        app.locale,
+    );
     if let Some(problem) = app.portrait_state.views.take_problem() {
         app.error = Some(problem);
     }
     closed
+}
+
+pub const BANNER_HEIGHT: f32 = 128.0;
+
+pub fn banner(app: &mut crate::app::editor::EditorApp, ui: &mut Ui, rect: Rect) -> bool {
+    let selected = selected_image(
+        ui.ctx(),
+        app.selected(),
+        &app.project,
+        &app.catalog,
+        &mut app.portrait_state,
+    );
+    let image = selected.as_ref().and_then(|(_, image)| image.as_ref());
+    let radius = egui::CornerRadius {
+        nw: 6,
+        ne: 6,
+        sw: 0,
+        se: 0,
+    };
+    let inner = Rect::from_min_max(rect.min + Vec2::splat(1.0), rect.max - Vec2::new(1.0, 0.0));
+    ui.painter()
+        .rect_filled(inner, radius, Color32::from_gray(217));
+    if let Some(image) = image {
+        let portrait = &image.portrait;
+        let size = Vec2::new(portrait.pixel_size[0] as f32, portrait.pixel_size[1] as f32);
+        let source = Rect::from_min_size(egui::Pos2::ZERO, size);
+        let region = portrait
+            .side_panel_region
+            .and_then(|[x, y, w, h]| {
+                let crop = Rect::from_min_size(
+                    egui::pos2(x as f32, y as f32),
+                    Vec2::new(w as f32, h as f32),
+                )
+                .intersect(source);
+                crop.is_positive().then_some(crop)
+            })
+            .unwrap_or(source);
+        let scale = (inner.width() / region.width()).max(inner.height() / region.height());
+        let crop = Rect::from_center_size(region.center(), inner.size() / scale);
+        let uv = |point: egui::Pos2| egui::pos2(point.x / size.x, point.y / size.y);
+        egui::Image::from_bytes(image.uri.clone(), portrait.bytes.clone())
+            .uv(Rect::from_min_max(uv(crop.min), uv(crop.max)))
+            .corner_radius(radius)
+            .paint_at(ui, inner);
+    } else {
+        crate::app::native_icons::paint(
+            ui,
+            Rect::from_center_size(inner.center(), Vec2::new(40.0, 57.0)),
+            Icon::Person,
+            style::TEXT,
+            false,
+            false,
+        );
+    }
+    let button = Rect::from_min_size(
+        egui::pos2(rect.right() - 36.0, rect.top() + 6.0),
+        Vec2::splat(30.0),
+    );
+    let response = ui.interact(button, ui.id().with("expand-portrait"), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), "Expand portrait")
+    });
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(button, 4, Color32::from_black_alpha(13));
+    }
+    let color = selected.map_or(style::TEXT, |(voice, _)| {
+        Color32::from_rgb(voice.color[0], voice.color[1], voice.color[2])
+    });
+    paint_overlay(ui, button, Icon::PortraitExpand, color);
+    response.clicked()
 }
 
 pub(crate) fn raw_input(ctx: &egui::Context, input: &mut egui::RawInput) {
@@ -142,13 +212,12 @@ fn paint(
         let [r, g, b] = voice.color;
         Color32::from_rgba_unmultiplied(r, g, b, 204)
     });
-    paint_close(ui, close, color);
+    paint_overlay(ui, close, Icon::Close, color);
     menu_close || response.clicked()
 }
 
-fn paint_close(ui: &Ui, rect: Rect, color: Color32) {
-    let paint =
-        |rect, tint| crate::app::native_icons::paint(ui, rect, Icon::Close, tint, false, false);
+fn paint_overlay(ui: &Ui, rect: Rect, icon: Icon, color: Color32) {
+    let paint = |rect, tint| crate::app::native_icons::paint(ui, rect, icon, tint, false, false);
     let halo = Color32::from_white_alpha(51);
     for index in 0..8 {
         let direction = Vec2::angled(index as f32 * std::f32::consts::FRAC_PI_4);

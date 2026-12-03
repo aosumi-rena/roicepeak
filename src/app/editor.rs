@@ -40,6 +40,7 @@ pub struct EditorApp {
     pub(super) avatar_cache: std::collections::BTreeMap<String, crate::app::voice_library::Avatar>,
     pub resources: crate::app::resources::Locations,
     pub(crate) settings_state: crate::app::settings::State,
+    pub(super) closing_settings: Option<crate::app::resources::Locations>,
     pub resource_settings: bool,
     pub resource_draft: Option<crate::app::resources::Locations>,
     pub transport: crate::app::transport::Transport,
@@ -59,6 +60,8 @@ pub struct EditorApp {
     pub about: bool,
     pub error: Option<String>,
     pub filename: Option<PathBuf>,
+    #[cfg(windows)]
+    pub(super) project_drops: Option<roicepeak::windows_drop::ProjectDrops>,
     pub(super) deferred_open: Option<PathBuf>,
     pub(crate) recent_projects: crate::app::recent_projects::RecentProjects,
     window_title: String,
@@ -150,6 +153,7 @@ impl EditorApp {
             portrait_state: Default::default(),
             resources: crate::app::resources::Locations::default(),
             settings_state: Default::default(),
+            closing_settings: None,
             resource_settings: false,
             resource_draft: None,
             transport: crate::app::transport::Transport::Stopped,
@@ -169,6 +173,8 @@ impl EditorApp {
             about: false,
             error: None,
             filename: None,
+            #[cfg(windows)]
+            project_drops: None,
             deferred_open,
             recent_projects: Default::default(),
             window_title: "ROICEPEAK".into(),
@@ -276,6 +282,20 @@ impl EditorApp {
         self.pending_control_seek = None;
         self.render_status.clear();
     }
+
+    fn defer_unsaved_close(&mut self, ctx: &egui::Context) -> bool {
+        if self.quit_approved || (!self.dirty && self.native_save.is_none()) {
+            return false;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if let Some(save) = &mut self.native_save {
+            save.after_save = Some(PendingAction::Quit);
+        } else {
+            self.pending = Some(PendingAction::Quit);
+        }
+        ctx.request_repaint();
+        true
+    }
     pub(crate) fn poll_render(&mut self, ctx: &egui::Context) {
         if self.render_busy {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
@@ -380,6 +400,23 @@ impl EditorApp {
 }
 
 impl eframe::App for EditorApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().visible()) != Some(false) {
+            return;
+        }
+        if self.closing_settings.is_some() {
+            self.poll_close_settings(ctx);
+        } else if ctx.input(|i| i.viewport().close_requested()) {
+            if self.defer_unsaved_close(ctx) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            } else {
+                self.synchronize_settings(ctx, false);
+            }
+        }
+    }
+
     fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         crate::app::portrait::raw_input(ctx, input);
         crate::app::inspector_scroll::raw_input(ctx, input);
@@ -389,21 +426,29 @@ impl eframe::App for EditorApp {
         self.history_navigation = false;
         self.history_selection = None;
         let context = ui.ctx().clone();
+        if self.closing_settings.is_some() {
+            ui.centered_and_justified(|ui| ui.spinner());
+            self.poll_close_settings(&context);
+            return;
+        }
+        let closing = context.input(|input| input.viewport().close_requested());
         crate::app::phoneme_history::begin_frame(&context);
         style::set_value_policy(&context, self.resources.value_policy());
-        self.poll_voice_catalog(&context);
-        if self.catalog_load.is_none()
-            && let Some(path) = self.deferred_open.take()
-        {
-            self.request_action(PendingAction::OpenPath(path), &context);
+        if !closing {
+            self.poll_voice_catalog(&context);
+            if self.catalog_load.is_none()
+                && let Some(path) = self.deferred_open.take()
+            {
+                self.request_action(PendingAction::OpenPath(path), &context);
+            }
+            self.poll_preparation(&context);
+            self.poll_playback(&context);
+            self.poll_render(&context);
+            if let Some(timing) = self.player.poll_output_timing() {
+                self.render_worker.record_output_timing(timing);
+            }
+            self.synchronize_transport();
         }
-        self.poll_preparation(&context);
-        self.poll_playback(&context);
-        self.poll_render(&context);
-        if let Some(timing) = self.player.poll_output_timing() {
-            self.render_worker.record_output_timing(timing);
-        }
-        self.synchronize_transport();
         let snapshot = self.frame_snapshot.take().filter(|p| p == &self.project);
         let synchronized = snapshot.is_some();
         let before = snapshot.unwrap_or_else(|| self.project.clone());
@@ -422,17 +467,6 @@ impl eframe::App for EditorApp {
         {
             self.transport = crate::app::transport::Transport::Paused;
             self.error = Some(error);
-        }
-        if context.input(|i| i.viewport().close_requested())
-            && (self.dirty || self.native_save.is_some())
-            && !self.quit_approved
-        {
-            context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if let Some(save) = &mut self.native_save {
-                save.after_save = Some(PendingAction::Quit);
-            } else {
-                self.pending = Some(PendingAction::Quit);
-            }
         }
         self.project_drop(&context);
         self.dispatch_shortcuts(&context);
@@ -468,9 +502,11 @@ impl eframe::App for EditorApp {
                     },
                     style::BACKGROUND,
                 );
-                self.blocks(ui, body);
-                self.inspector(ui, body);
-                if self.resources.show_portrait {
+                let columns = self.columns_rect(body);
+                let separate_portrait = self.resources.show_portrait;
+                self.blocks(ui, columns);
+                self.inspector(ui, columns);
+                if separate_portrait {
                     let panel = Rect::from_min_size(
                         Pos2::new(body.right() - crate::app::portrait::PANEL_WIDTH, body.top()),
                         Vec2::new(crate::app::portrait::PANEL_WIDTH, body.height()),
@@ -515,7 +551,7 @@ impl eframe::App for EditorApp {
                 .show(&context, &mut self.project, &mut find_current, self.locale)
         {
             self.select_only(found.block);
-            let rect = ui.max_rect();
+            let rect = self.columns_rect(ui.max_rect());
             let body_width = self.inspector_rect(rect).left() - 29.0 - rect.left() - 59.0;
             self.scroll = self
                 .project
@@ -578,7 +614,9 @@ impl eframe::App for EditorApp {
                 self.error = Some(error);
             }
         }
-        self.poll_native_save(&context);
+        if !closing || !self.defer_unsaved_close(&context) {
+            self.poll_native_save(&context);
+        }
         let tooltip_enabled = self.pending.is_none()
             && self.error.is_none()
             && !self.about
@@ -612,6 +650,8 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
+        self.render_worker.cancel();
+        self.player.pause();
         self.flush_settings();
     }
 }

@@ -187,6 +187,7 @@ impl Worker {
                         } else {
                             result
                         };
+                        let mut previous_playback = None;
                         let mut handoff = if kind == JobKind::Prepare {
                             worker_shared.pending.lock().ok()
                         } else {
@@ -275,22 +276,20 @@ impl Worker {
                                         generation,
                                         result.and_then(|outcome| match outcome {
                                             Outcome::Playback(session) => {
-                                                if let Some(previous) = active.take() {
-                                                    previous.session.cancel();
-                                                }
                                                 if let Ok(mut live) =
                                                     worker_shared.playback_session.lock()
                                                 {
                                                     *live = Some(Arc::downgrade(&session));
                                                 }
                                                 session.prime();
-                                                active = Some(PlaybackWork::new(
+                                                let next = PlaybackWork::new(
                                                     playback_request.unwrap(),
                                                     Arc::clone(&session),
                                                     profile.clone(),
                                                     started,
                                                     job.submitted,
-                                                ));
+                                                );
+                                                previous_playback = active.replace(next);
                                                 Ok(session)
                                             }
                                             _ => Err("Unexpected playback source result".into()),
@@ -303,6 +302,9 @@ impl Worker {
                         drop(ledger);
                         drop(publication);
                         drop(handoff);
+                        if let Some(previous) = previous_playback {
+                            previous.session.cancel();
+                        }
                         if kind != JobKind::Playback
                             || active
                                 .as_ref()

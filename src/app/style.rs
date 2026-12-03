@@ -73,6 +73,7 @@ pub enum Icon {
     BlockLoop,
     PresetMore,
     Close,
+    PortraitExpand,
     Clear,
     Clock,
     Up,

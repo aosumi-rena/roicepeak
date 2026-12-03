@@ -109,13 +109,12 @@ pub(super) fn words(block: &Block) -> Vec<Word> {
                             .map(|phone| phone.symbol.as_str())
                             .collect::<Vec<_>>()
                             .join(" "),
-                        Some(Language::Mandarin) => {
-                            Language::Mandarin.format_reading(&[Syllable {
+                        Some(language @ (Language::Mandarin | Language::Cantonese)) => language
+                            .format_reading(&[Syllable {
                                 reading: mora.reading.clone(),
                                 code: mora.code,
                                 phones: Vec::new(),
-                            }])
-                        }
+                            }]),
                         _ => mora.reading.clone(),
                     };
                     Mora {

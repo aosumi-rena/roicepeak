@@ -66,7 +66,7 @@ impl EditorApp {
             PendingAction::ImportSrt | PendingAction::ImportSsml => unreachable!(),
             PendingAction::Quit => {
                 self.native_save = None;
-                self.invalidate_audio();
+                self.player.pause();
                 self.history_navigation = true;
                 self.quit_approved = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);

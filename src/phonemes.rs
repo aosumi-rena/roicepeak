@@ -2,7 +2,7 @@ use crate::{
     Result,
     dnni::Node,
     invalid,
-    prosody::{CODES, FeatureFormat},
+    prosody::{CODES, CantoneseTones, FeatureFormat},
     tensor::{Tensor, u32_at},
 };
 use std::collections::BTreeMap;
@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 pub const NONE: u32 = 0x1000;
 pub const LOW: u32 = 0x2000;
 pub const HIGH: u32 = 0x2001;
+const CODE_NAMES: [&str; CODES.len()] = [
+    "_", "L", "H", "man1", "man2", "man3", "man4", "man5", "en0", "en1", "en2", "v001", "v002",
+    "s01", "v004", "s02", "v005",
+];
 pub struct Phone {
     pub symbol: String,
     pub nucleus: bool,
@@ -198,11 +202,8 @@ impl PhonemeEncoder {
             .iter()
             .position(|c| *c == if legacy { 3 } else { 2 })
             .ok_or_else(|| invalid("no accent category"))?;
-        let names = [
-            "_", "L", "H", "man1", "man2", "man3", "man4", "man5", "en0", "en1", "en2",
-        ];
         let slots = std::array::from_fn(|i| {
-            offsets[group] + tables[group].get(names[i]).copied().unwrap_or(0)
+            offsets[group] + tables[group].get(CODE_NAMES[i]).copied().unwrap_or(0)
         });
         let mut phone_sets = Vec::new();
         let mut unified = BTreeMap::new();
@@ -230,6 +231,19 @@ impl PhonemeEncoder {
                 return Err(invalid("missing silence phone"));
             }
         }
+        let cantonese = phone_sets
+            .iter()
+            .position(|s| s.name == "cantonese-xsampa-phones")
+            .and_then(|language| {
+                let mut tone_slots = [0; 6];
+                for (slot, name) in tone_slots.iter_mut().zip(&CODE_NAMES[slots.len()..]) {
+                    *slot = offsets[group] + tables[group].get(*name)?;
+                }
+                Some(CantoneseTones {
+                    language,
+                    slots: tone_slots,
+                })
+            });
         Ok(Self {
             legacy,
             categorical,
@@ -239,16 +253,31 @@ impl PhonemeEncoder {
             phone_sets,
             unified,
             width,
-            format: FeatureFormat { japanese, slots },
+            format: FeatureFormat {
+                japanese,
+                slots,
+                cantonese,
+            },
         })
     }
     fn language(&self, language: u32) -> Result<usize> {
-        let name = match language {
-            1 => "japanese",
-            2 => "mandarin",
-            3 => "english",
-            _ => return Err(invalid("unsupported token language")),
-        };
+        let name =
+            match language {
+                1 => "japanese",
+                2 => "mandarin",
+                3 => "english",
+                4 => return self
+                    .format
+                    .cantonese
+                    .as_ref()
+                    .map(|tones| tones.language)
+                    .ok_or_else(|| {
+                        invalid(
+                            "Voice model lacks the Cantonese phone set or its six tone categories",
+                        )
+                    }),
+                _ => return Err(invalid("unsupported token language")),
+            };
         self.phone_sets
             .iter()
             .position(|s| s.name.contains(name))
@@ -274,7 +303,27 @@ impl PhonemeEncoder {
         self.language(language).ok()
     }
 
-    pub(crate) fn acoustic_features(&self, encoded: &Encoded) -> Option<Tensor> {
+    pub(crate) fn acoustic_features(
+        &self,
+        encoded: &Encoded,
+        edited: Option<&[u32]>,
+    ) -> Result<Option<Tensor>> {
+        let mut features = self.mandarin_english_acoustic_features(encoded);
+        if let (Some(codes), Some(tones)) = (edited, &self.format.cantonese) {
+            for (index, (&before, &after)) in encoded.codes.iter().zip(codes).enumerate() {
+                if before != after && encoded.linguistic.row(index)[1] == tones.language as f32 {
+                    let row = features
+                        .get_or_insert_with(|| encoded.linguistic.clone())
+                        .row_mut(index);
+                    row[2 + self.format.slot(before)?] = 0.0;
+                    row[2 + self.format.slot(after)?] = 1.0;
+                }
+            }
+        }
+        Ok(features)
+    }
+
+    fn mandarin_english_acoustic_features(&self, encoded: &Encoded) -> Option<Tensor> {
         let mandarin = self.mandarin_without_tones().map(|index| index as f32);
         let english = self.english_without_stress().map(|index| index as f32);
         let tags = self.categorical.iter().position(|column| *column == 0)?;
@@ -325,12 +374,12 @@ impl PhonemeEncoder {
             if token.syllables.len() > 100_000 {
                 return Err(invalid("too many syllables"));
             }
-            if self.legacy && matches!(token.language, 2 | 3) {
+            if self.legacy && matches!(token.language, 2..=4) {
                 return Err(invalid(
                     "This voice model does not support the selected language",
                 ));
             }
-            if !self.legacy && !(1..=3).contains(&token.language) {
+            if !self.legacy && !(1..=4).contains(&token.language) {
                 slot += token.syllables.len();
                 global += token
                     .syllables
@@ -350,6 +399,11 @@ impl PhonemeEncoder {
                 pos_name(token.pos)
             };
             for (s, syllable) in token.syllables.iter().enumerate() {
+                if syllable.code != NONE
+                    && (token.language == 4) != (0x5001..=0x5006).contains(&syllable.code)
+                {
+                    return Err(invalid("syllable tone does not match the token language"));
+                }
                 for (p, phone) in syllable.phones.iter().enumerate() {
                     if references.len() >= 100_000 || phone.symbol.len() > 4096 {
                         return Err(invalid("phoneme input budget"));
@@ -371,12 +425,16 @@ impl PhonemeEncoder {
                         self.tables[group].get(&phone.symbol).copied().unwrap_or(0)
                     } else {
                         let set = &self.phone_sets[lang];
-                        let mapped = set
-                            .symbols
-                            .iter()
-                            .position(|s| s == &phone.symbol)
-                            .map(|i| set.mapped[i].as_str())
-                            .unwrap_or(&phone.symbol);
+                        let mapped = match set.symbols.iter().position(|s| s == &phone.symbol) {
+                            Some(index) => set.mapped[index].as_str(),
+                            None if token.language == 4 => {
+                                return Err(invalid(format!(
+                                    "Unsupported Cantonese phoneme {:?} in voice model",
+                                    phone.symbol
+                                )));
+                            }
+                            None => &phone.symbol,
+                        };
                         match self.unified.get(mapped) {
                             Some(&id) => id,
                             None if token.language == 1 => self.unified["sil"],
@@ -426,13 +484,10 @@ impl PhonemeEncoder {
     }
 }
 pub fn code_name(code: u32) -> Result<&'static str> {
-    let names = [
-        "_", "L", "H", "man1", "man2", "man3", "man4", "man5", "en0", "en1", "en2",
-    ];
     CODES
         .iter()
         .position(|c| *c == code)
-        .map(|i| names[i])
+        .map(|i| CODE_NAMES[i])
         .ok_or_else(|| invalid("unknown syllable code"))
 }
 pub fn pos_name(pos: u32) -> &'static str {

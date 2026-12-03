@@ -99,7 +99,7 @@ pub fn run() -> eframe::Result {
     let locations = resources::Locations::load();
     let viewport = eframe::egui::ViewportBuilder::default()
         .with_icon(application_icon())
-        .with_drag_and_drop(true)
+        .with_drag_and_drop(!cfg!(windows))
         .with_min_inner_size([900.0, 600.0]);
     let viewport = locations.as_ref().map_or_else(
         |_| settings::Window::default().viewport(viewport.clone()),
@@ -123,7 +123,24 @@ pub fn run() -> eframe::Result {
                 .options_mut(|options| options.quit_shortcuts.clear());
             egui_extras::install_image_loaders(&cc.egui_ctx);
             cc.egui_ctx.add_plugin(focus::ViewportFocus);
-            Ok(Box::new(editor::EditorApp::new(cc, locations, project)))
+            let editor = editor::EditorApp::new(cc, locations, project);
+            #[cfg(windows)]
+            let editor = {
+                let mut editor = editor;
+                let ctx = cc.egui_ctx.clone();
+                match roicepeak::windows_drop::ProjectDrops::register(
+                    cc,
+                    project_files::native,
+                    move || ctx.request_repaint(),
+                ) {
+                    Ok(drops) => editor.project_drops = Some(drops),
+                    Err(error) => {
+                        editor.error = Some(format!("Could not enable project drops: {error}"))
+                    }
+                }
+                editor
+            };
+            Ok(Box::new(editor))
         }),
     )
 }

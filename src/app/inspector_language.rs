@@ -77,6 +77,7 @@ fn caption(locale: Locale, language: Language, default: bool) -> String {
             Language::Japanese => "Japanese",
             Language::Mandarin => "Mandarin",
             Language::English => "English",
+            Language::Cantonese => "Cantonese",
         },
     );
     if !default {

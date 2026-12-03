@@ -1,3 +1,4 @@
+mod cantonese;
 mod english;
 mod mandarin;
 mod numbers;
@@ -16,14 +17,23 @@ pub enum Language {
     Japanese,
     Mandarin,
     English,
+    Cantonese,
 }
 
 impl Language {
+    pub const ALL: [Self; 4] = [
+        Self::Japanese,
+        Self::Mandarin,
+        Self::English,
+        Self::Cantonese,
+    ];
+
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "japanese" => Some(Self::Japanese),
             "mandarin" => Some(Self::Mandarin),
             "english" => Some(Self::English),
+            "cantonese" => Some(Self::Cantonese),
             _ => None,
         }
     }
@@ -33,11 +43,12 @@ impl Language {
             Self::Japanese => "japanese",
             Self::Mandarin => "mandarin",
             Self::English => "english",
+            Self::Cantonese => "cantonese",
         }
     }
 
     pub fn from_token_id(id: u32) -> Option<Self> {
-        [Self::Japanese, Self::Mandarin, Self::English]
+        Self::ALL
             .into_iter()
             .find(|language| language.token_id() == id)
     }
@@ -63,7 +74,9 @@ impl Language {
         let normalize = match self {
             Self::Japanese => false,
             Self::English => true,
-            Self::Mandarin => numbers::scan(text, 0).is_some_and(|number| number.end == text.len()),
+            Self::Mandarin | Self::Cantonese => {
+                numbers::scan(text, 0).is_some_and(|number| number.end == text.len())
+            }
         };
         if normalize {
             text.chars()
@@ -86,12 +99,15 @@ impl Language {
                 .collect(),
             Self::Mandarin => mandarin::format_reading(syllables),
             Self::English => english::format_reading(syllables),
+            Self::Cantonese => cantonese::format_reading(syllables),
         }
     }
 
     pub fn edit_reading(self, text: &str) -> Result<Vec<Syllable>> {
         match self {
             Self::Japanese => japanese::edit_reading(text),
+            Self::Cantonese => cantonese::edit_reading(text)
+                .ok_or_else(|| invalid("Invalid Jyutping pronunciation")),
             Self::Mandarin => {
                 mandarin::edit_reading(text).ok_or_else(|| invalid("Invalid pinyin pronunciation"))
             }
@@ -106,6 +122,7 @@ impl Language {
             Self::Japanese => 1,
             Self::Mandarin => 2,
             Self::English => 3,
+            Self::Cantonese => 4,
         }
     }
 
@@ -129,6 +146,7 @@ impl Language {
         let words = match self {
             Self::English => english::words(text),
             Self::Mandarin => mandarin::words(text),
+            Self::Cantonese => cantonese::words(text)?,
             Self::Japanese => unreachable!(),
         };
         if words.len() > 4094 {

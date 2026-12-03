@@ -1,5 +1,6 @@
 use super::{Block, Project, SentenceState, WordState, alignment, state};
 use crate::app::sentences::{self, SentenceRef};
+use roicepeak::speech_frontend::Language;
 impl Block {
     pub(crate) fn set_narrator(&mut self, narrator: super::VoiceRef) {
         if self.narrator.language != narrator.language {
@@ -328,7 +329,7 @@ impl Block {
                 for word in snapshot {
                     if word.surface.len() > 1_000_000
                         || word.surface.contains('\0')
-                        || !(1..=3).contains(&word.language)
+                        || Language::from_token_id(word.language).is_none()
                         || word.morae.len() > 100_000
                     {
                         return Err("Canonical word limit".into());

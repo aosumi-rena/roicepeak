@@ -68,6 +68,7 @@ struct Emotion {
     ui_name: String,
     #[serde(default)]
     standing_pic_id: Option<String>,
+    standing_pic_side_panel_region: Option<[i32; 4]>,
 }
 
 pub(super) fn text(value: &str) -> Result<(), String> {
@@ -271,7 +272,13 @@ pub(super) fn load(
         {
             match public_artwork_key(id) {
                 Ok(key) => {
-                    portrait_declarations.insert(emotion.engine_key.clone(), key);
+                    portrait_declarations.insert(
+                        emotion.engine_key.clone(),
+                        super::artwork::Declaration {
+                            key,
+                            side_panel_region: emotion.standing_pic_side_panel_region,
+                        },
+                    );
                 }
                 Err(error) => root.problem(format!("Optional portrait declaration: {error}")),
             }

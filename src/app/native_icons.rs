@@ -15,16 +15,22 @@ macro_rules! svg {
     };
 }
 
-macro_rules! gray_svg {
-    ($name:literal) => {{
+macro_rules! recolored_svg {
+    ($name:literal, $from:literal, $to:literal) => {{
         static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
         let bytes = BYTES.get_or_init(|| {
             include_str!(concat!("../../assets/icons/", $name, ".svg"))
-                .replace("fill=\"black\"", "fill=\"#666666\"")
+                .replace(
+                    concat!("fill=\"", $from, "\""),
+                    concat!("fill=\"", $to, "\""),
+                )
                 .into_bytes()
                 .into()
         });
-        Image::from_bytes(concat!("bytes://icons/gray/", $name, ".svg"), bytes.clone())
+        Image::from_bytes(
+            concat!("bytes://icons/recolored/", $name, ".svg"),
+            bytes.clone(),
+        )
     }};
 }
 
@@ -55,8 +61,10 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, selected: bool, ov
         }
         Icon::BlockLoop => Asset::natural(svg!("block-loop"), 24., 24.)
             .bounds([4., 3., 16., 18.], [4., 3.5078125, 16., 16.984362]),
-        Icon::PresetMore => Asset::natural(gray_svg!("preset-more"), 24., 24.)
-            .bounds([10., 5., 4., 13.], [10.5, 5., 3., 13.]),
+        Icon::PresetMore => {
+            Asset::natural(recolored_svg!("preset-more", "black", "#666666"), 24., 24.)
+                .bounds([10., 5., 4., 13.], [10.5, 5., 3., 13.])
+        }
         Icon::Accent => Asset::mode(
             [
                 svg!("accent"),
@@ -91,6 +99,14 @@ pub fn paint(ui: &Ui, rect: Rect, icon: Icon, color: Color32, selected: bool, ov
         Icon::Close => {
             return Asset::natural(svg!("portrait-close"), 32., 32.).paint(ui, rect, color);
         }
+        Icon::PortraitExpand => {
+            return Asset::natural(
+                recolored_svg!("portrait-expand", "#000000", "#ffffff"),
+                16.,
+                16.,
+            )
+            .paint(ui, rect, color);
+        }
         Icon::Clear => {
             return Asset::natural(svg!("clear"), 24., 24.).paint(
                 ui,
@@ -120,5 +136,9 @@ pub fn paint_dialog(ui: &Ui, rect: Rect, icon: Icon) {
 }
 
 pub fn paint_reset(ui: &Ui, rect: Rect) {
-    Asset::natural(gray_svg!("reset"), 12., 13.).paint(ui, rect, Color32::WHITE);
+    Asset::natural(recolored_svg!("reset", "black", "#666666"), 12., 13.).paint(
+        ui,
+        rect,
+        Color32::WHITE,
+    );
 }

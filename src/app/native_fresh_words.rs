@@ -42,8 +42,8 @@ pub(super) fn replacement(sentence: &SentenceState) -> Result<Value, String> {
             }
             continue;
         }
-        if !(1..=3).contains(&word.language) || word.pos > i32::MAX as u32 {
-            return Err("Unsupported word language or part of speech".into());
+        if word.pos > i32::MAX as u32 {
+            return Err("Unsupported word part of speech".into());
         }
         let range = sentence.word_positions.ranges[index]
             .as_ref()

@@ -287,7 +287,7 @@ impl Synthesizer {
             })
             .transpose()?;
         let default_mask =
-            (predict.is_none() && tokens.iter().any(|t| matches!(t.language, 2 | 3))).then(|| {
+            (predict.is_none() && tokens.iter().any(|t| matches!(t.language, 2..=4))).then(|| {
                 x.references
                     .iter()
                     .map(|r| tokens[r[0]].language == 1)

@@ -9,16 +9,30 @@ use crate::{
     tensor::{Tensor, u32_at},
 };
 
-pub const CODES: [u32; 11] = [
-    0x1000, 0x2000, 0x2001, 0x3001, 0x3002, 0x3003, 0x3004, 0x3000, 0x4000, 0x4001, 0x4002,
+pub const CODES: [u32; 17] = [
+    0x1000, 0x2000, 0x2001, 0x3001, 0x3002, 0x3003, 0x3004, 0x3000, 0x4000, 0x4001, 0x4002, 0x5001,
+    0x5002, 0x5003, 0x5004, 0x5005, 0x5006,
 ];
+#[derive(Clone, Debug)]
+pub struct CantoneseTones {
+    pub language: usize,
+    pub slots: [usize; 6],
+}
 #[derive(Clone, Debug)]
 pub struct FeatureFormat {
     pub japanese: u32,
     pub slots: [usize; 11],
+    pub cantonese: Option<CantoneseTones>,
 }
 impl FeatureFormat {
     pub fn slot(&self, code: u32) -> Result<usize> {
+        if (0x5001..=0x5006).contains(&code) {
+            return self
+                .cantonese
+                .as_ref()
+                .map(|tones| tones.slots[(code - 0x5001) as usize])
+                .ok_or_else(|| invalid("Cantonese tone categories missing from voice model"));
+        }
         CODES
             .iter()
             .position(|c| *c == code)
@@ -26,7 +40,12 @@ impl FeatureFormat {
             .ok_or_else(|| invalid("unknown prosody code"))
     }
     fn validate(&self, width: usize) -> Result<()> {
-        if self.slots.iter().any(|i| *i >= width) {
+        if self.slots.iter().any(|i| *i >= width)
+            || self
+                .cantonese
+                .as_ref()
+                .is_some_and(|tones| tones.slots.iter().any(|i| *i >= width))
+        {
             return Err(invalid("prosody flag outside feature row"));
         }
         Ok(())
@@ -35,7 +54,11 @@ impl FeatureFormat {
         self.validate(features.len())?;
         CODES
             .iter()
-            .zip(self.slots)
+            .zip(
+                self.slots
+                    .into_iter()
+                    .chain(self.cantonese.iter().flat_map(|tones| tones.slots)),
+            )
             .find(|(_, i)| features[*i] >= 0.5)
             .map(|(code, _)| *code)
             .ok_or_else(|| invalid("missing prosody flag"))
@@ -49,8 +72,26 @@ impl FeatureFormat {
         let low = *self.slots.iter().min().unwrap() + 2;
         let high = *self.slots.iter().max().unwrap() + 2;
         for (t, code) in codes.iter().enumerate() {
-            out.row_mut(t)[low..high].fill(0.0);
-            out.row_mut(t)[2 + self.slot(*code)?] = 1.0;
+            let row = out.row_mut(t);
+            if let Some(tones) = self
+                .cantonese
+                .as_ref()
+                .filter(|tones| row[1] == tones.language as f32)
+            {
+                if *code != CODES[0] && !(0x5001..=0x5006).contains(code) {
+                    return Err(invalid("invalid Cantonese tone code"));
+                }
+                row[2 + self.slots[0]] = 0.0;
+                for slot in tones.slots {
+                    row[2 + slot] = 0.0;
+                }
+            } else {
+                if (0x5001..=0x5006).contains(code) {
+                    return Err(invalid("Cantonese tone on a non-Cantonese phoneme"));
+                }
+                row[low..high].fill(0.0);
+            }
+            row[2 + self.slot(*code)?] = 1.0;
         }
         Ok(out)
     }
@@ -234,6 +275,18 @@ impl IntonationModel {
                     }
                 }
                 CODES[class]
+            } else if let Some(tones) = self
+                .format
+                .cantonese
+                .as_ref()
+                .filter(|tones| input.row(t)[1] == tones.language as f32)
+            {
+                let tone = tones
+                    .slots
+                    .iter()
+                    .position(|&slot| f[slot] >= 0.5)
+                    .ok_or_else(|| invalid("missing Cantonese tone flag"))?;
+                0x5001 + tone as u32
             } else {
                 self.format.decode(f)?
             });
@@ -513,6 +566,7 @@ mod tests {
         let fmt = FeatureFormat {
             japanese: 0,
             slots: [0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0],
+            cantonese: None,
         };
         let input = Tensor::new(1, 5, vec![0.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
         let out = fmt.recode(&input, &[0x2000]).unwrap();

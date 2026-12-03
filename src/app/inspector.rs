@@ -8,8 +8,19 @@ use crate::app::{
 };
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 const LANGUAGE_ROW: f32 = 39.0;
+const CAPTION_HEIGHT: f32 = 32.0;
+const NORMAL_HEADER: f32 = 92.0;
+const COMPACT_EXTRA: f32 = crate::app::portrait::BANNER_HEIGHT + CAPTION_HEIGHT - NORMAL_HEADER;
 
 impl EditorApp {
+    pub(crate) fn columns_rect(&self, body: Rect) -> Rect {
+        if !self.resources.show_portrait && body.width() > 1400.0 {
+            Rect::from_center_size(body.center(), Vec2::new(1400.0, body.height()))
+        } else {
+            body
+        }
+    }
+
     pub(crate) fn inspector_rect(&self, body: Rect) -> Rect {
         Rect::from_min_size(
             Pos2::new(
@@ -23,7 +34,14 @@ impl EditorApp {
             ),
             Vec2::new(
                 260.0,
-                466.0 + LANGUAGE_ROW + self.selected_emotion_controls().len() as f32 * 39.0,
+                466.0
+                    + LANGUAGE_ROW
+                    + self.selected_emotion_controls().len() as f32 * 39.0
+                    + if self.resources.show_portrait {
+                        0.0
+                    } else {
+                        COMPACT_EXTRA
+                    },
             ),
         )
     }
@@ -51,7 +69,22 @@ impl EditorApp {
 
     fn inspector_content(&mut self, ui: &mut egui::Ui, rect: Rect) {
         style::card(ui, rect);
-        let voice = Rect::from_min_size(rect.min + Vec2::splat(16.0), Vec2::new(228.0, 60.0));
+        let compact = !self.resources.show_portrait;
+        let voice = if compact {
+            let banner = Rect::from_min_size(
+                rect.min,
+                Vec2::new(rect.width(), crate::app::portrait::BANNER_HEIGHT),
+            );
+            if crate::app::portrait::banner(self, ui, banner) {
+                self.set_portrait_visible(true);
+            }
+            Rect::from_min_size(
+                banner.left_bottom(),
+                Vec2::new(rect.width(), CAPTION_HEIGHT),
+            )
+        } else {
+            Rect::from_min_size(rect.min + Vec2::splat(16.0), Vec2::new(228.0, 60.0))
+        };
         let current = self.selected();
         let key = current
             .and_then(|i| self.project.blocks.get(i))
@@ -65,7 +98,7 @@ impl EditorApp {
             })
         });
         let voice_enabled = current.is_some() || mixed_identity;
-        if current.is_some() && !mixed_identity {
+        if !compact && current.is_some() && !mixed_identity {
             self.paint_avatar(ui, &key, Rect::from_min_size(voice.min, Vec2::splat(60.0)));
         }
         let name = if mixed_identity {
@@ -80,14 +113,18 @@ impl EditorApp {
         } else {
             self.narrator_color(&key)
         };
-        crate::app::narrator_picker::caption::show(
-            ui,
-            voice,
-            &name,
-            color,
-            crate::app::narrator_picker::PickerKind::Inspector,
-            current.is_some() && !mixed_identity,
-        );
+        if compact {
+            crate::app::narrator_picker::caption::centered(ui, voice, &name, color);
+        } else {
+            crate::app::narrator_picker::caption::show(
+                ui,
+                voice,
+                &name,
+                color,
+                crate::app::narrator_picker::PickerKind::Inspector,
+                current.is_some() && !mixed_identity,
+            );
+        }
         let picker = ui.interact(
             voice,
             ui.id().with("inspector-voice"),
@@ -114,7 +151,12 @@ impl EditorApp {
                 Stroke::new(1.0, Color32::from_gray(228)),
             );
         };
-        divider(ui, rect.top() + 92.0);
+        let rect = if compact {
+            rect.translate(Vec2::new(0.0, COMPACT_EXTRA))
+        } else {
+            rect
+        };
+        divider(ui, rect.top() + NORMAL_HEADER);
         style::label(
             ui,
             rect.min + Vec2::new(16.0, 112.0),

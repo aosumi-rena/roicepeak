@@ -194,18 +194,8 @@ impl State {
         locations: &Locations,
         ctx: &egui::Context,
     ) -> Result<(), String> {
-        if let Some(write) = &self.writing {
-            let result = match write.result.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Empty) => return Ok(()),
-                Err(TryRecvError::Disconnected) => Err("Settings writer stopped".into()),
-            };
-            let write = self.writing.take().unwrap();
-            let current = &write.locations == locations;
-            let completed = self.finish_write(write.locations, result);
-            if current {
-                completed?;
-            }
+        if !self.poll_write(locations)? {
+            return Ok(());
         }
         if self.saved.is_none() || self.saved.as_ref() == Some(locations) {
             self.pending = None;
@@ -229,6 +219,44 @@ impl State {
             return Ok(());
         }
         self.pending = None;
+        self.start_write(locations, ctx)
+    }
+
+    pub fn poll_close(
+        &mut self,
+        locations: &Locations,
+        ctx: &egui::Context,
+    ) -> Result<bool, String> {
+        if !self.poll_write(locations)? {
+            return Ok(false);
+        }
+        if self.saved.is_none() || self.saved.as_ref() == Some(locations) {
+            return Ok(true);
+        }
+        self.pending = None;
+        self.start_write(locations, ctx)?;
+        Ok(false)
+    }
+
+    fn poll_write(&mut self, locations: &Locations) -> Result<bool, String> {
+        let Some(write) = &self.writing else {
+            return Ok(true);
+        };
+        let result = match write.result.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => return Ok(false),
+            Err(TryRecvError::Disconnected) => Err("Settings writer stopped".into()),
+        };
+        let write = self.writing.take().unwrap();
+        let current = &write.locations == locations;
+        let completed = self.finish_write(write.locations, result);
+        if current {
+            completed?;
+        }
+        Ok(true)
+    }
+
+    fn start_write(&mut self, locations: &Locations, ctx: &egui::Context) -> Result<(), String> {
         let snapshot = locations.clone();
         let (send, result) = mpsc::sync_channel(1);
         let repaint = ctx.clone();

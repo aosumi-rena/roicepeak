@@ -25,6 +25,9 @@ pub mod synthesis;
 pub mod tensor;
 pub mod vocoder;
 pub mod wave;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub mod windows_drop;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

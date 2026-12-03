@@ -284,18 +284,20 @@ fn execute(args: &[String]) -> Result<bool> {
                 .split(',')
                 .map(|p| {
                     p.parse::<usize>().map_err(|_| {
-                        Error(
-                            "prosody format must contain Japanese ID and eleven flag slots".into(),
-                        )
+                        Error("prosody format fields must be unsigned integers".into())
                     })
                 })
                 .collect::<Result<_>>()?;
-            if fields.len() != 12 || fields[0] > u32::MAX as usize {
-                return Err(Error("prosody format needs twelve fields".into()));
+            if !matches!(fields.len(), 12 | 19) || fields[0] > u32::MAX as usize {
+                return Err(Error("prosody format needs a Japanese ID and eleven flags, optionally followed by a Cantonese ID and six tone flags".into()));
             }
             let format = roicepeak::prosody::FeatureFormat {
                 japanese: fields[0] as u32,
-                slots: fields[1..].try_into().unwrap(),
+                slots: fields[1..12].try_into().unwrap(),
+                cantonese: (fields.len() == 19).then(|| roicepeak::prosody::CantoneseTones {
+                    language: fields[12],
+                    slots: fields[13..].try_into().unwrap(),
+                }),
             };
             let model = roicepeak::prosody::Prosody::compile(
                 &dnni::parse(&im_bytes)?,

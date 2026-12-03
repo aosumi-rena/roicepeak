@@ -423,7 +423,10 @@ impl Synthesizer {
                 } else {
                     None
                 };
-                let acoustic_features = self.models.encoder.acoustic_features(&x);
+                let acoustic_features = self
+                    .models
+                    .encoder
+                    .acoustic_features(&x, edits.accent_codes.as_deref())?;
                 let acoustic_input = acoustic_features.as_ref().unwrap_or(&x.linguistic);
                 let mut pitch_input = acoustic_input.clone();
                 for t in 0..pitch_input.rows() {

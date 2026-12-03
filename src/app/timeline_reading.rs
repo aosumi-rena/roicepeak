@@ -204,6 +204,7 @@ impl Editor {
             Language::Japanese => "Please input a pronunciation using kanas.",
             Language::Mandarin => "Enter pinyin with tone numbers, e.g. yin2 hang2.",
             Language::English => "Enter ARPAbet with stress, e.g. HH AH0 L OW1.",
+            Language::Cantonese => "Enter Jyutping with tone numbers, e.g. nei5 hou2.",
         };
         crate::app::i18n::text(locale, message)
     }

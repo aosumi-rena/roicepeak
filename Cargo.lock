@@ -2918,6 +2918,7 @@ dependencies = [
  "flacenc",
  "image",
  "pinyin",
+ "raw-window-handle",
  "rayon",
  "rfd",
  "roxmltree",
@@ -2926,6 +2927,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "wgpu",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

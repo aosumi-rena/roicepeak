@@ -26,6 +26,7 @@ pub struct Portrait {
     pub pixel_size: [u32; 2],
     pub content_key: u64,
     pub default_region: Option<[i32; 4]>,
+    pub side_panel_region: Option<[i32; 4]>,
 }
 
 #[derive(Clone, Debug)]
@@ -308,7 +309,7 @@ impl Catalog {
         reference: &VoiceRef,
     ) -> Vec<roicepeak::speech_frontend::Language> {
         let mut candidate = reference.clone();
-        let mut choices: Vec<_> = [Language::Japanese, Language::Mandarin, Language::English]
+        let mut choices: Vec<_> = Language::ALL
             .into_iter()
             .filter(|language| {
                 candidate.language = language.name().to_owned();

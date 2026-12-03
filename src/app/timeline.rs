@@ -19,6 +19,7 @@ use crate::app::{
     style::{self, Icon},
 };
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use roicepeak::speech_frontend::Language;
 use std::hash::{Hash, Hasher};
 
 pub const HEIGHT: f32 = 172.0;
@@ -282,10 +283,9 @@ impl EditorApp {
                             );
                             if show_reading {
                                 let painter = ui.painter().with_clip_rect(cell);
-                                let font = if roicepeak::speech_frontend::Language::from_token_id(
-                                    word.language,
-                                ) == Some(
-                                    roicepeak::speech_frontend::Language::English,
+                                let font = if matches!(
+                                    Language::from_token_id(word.language),
+                                    Some(Language::English | Language::Cantonese)
                                 ) {
                                     let label = painter.layout_no_wrap(
                                         group.reading.clone(),
