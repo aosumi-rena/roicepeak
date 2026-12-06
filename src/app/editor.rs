@@ -115,20 +115,22 @@ impl EditorApp {
         locations: Result<crate::app::resources::Locations, String>,
         deferred_open: Option<PathBuf>,
     ) -> Self {
-        let mut fonts = egui::FontDefinitions::default();
-        fonts.font_data.clear();
+        let mut fonts = egui::FontDefinitions::empty();
         fonts.font_data.insert(
             "noto-cjk".into(),
             std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
                 "../../assets/NotoSansCJKjp-Regular.otf"
             ))),
         );
-        fonts
-            .families
-            .insert(egui::FontFamily::Proportional, vec!["noto-cjk".into()]);
-        fonts
-            .families
-            .insert(egui::FontFamily::Monospace, vec!["noto-cjk".into()]);
+        fonts.font_data.insert(
+            "noto-number-forms".into(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/NotoSans-NumberForms.ttf"
+            ))),
+        );
+        for family in fonts.families.values_mut() {
+            family.extend([String::from("noto-cjk"), String::from("noto-number-forms")]);
+        }
         let locale = crate::app::i18n::Locale::default();
         cc.egui_ctx.set_fonts(fonts);
         cc.egui_ctx.set_visuals(egui::Visuals::light());

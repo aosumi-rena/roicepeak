@@ -1,5 +1,5 @@
 use crate::app::document::{VoiceRef, VoiceSourceInfo, resolve_source};
-use roicepeak::manifest::ModelResources;
+use roicepeak::manifest::VoiceResources;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -44,7 +44,7 @@ pub struct VoiceBinding {
     pub source: PathBuf,
     pub source_bytes: Arc<Vec<u8>>,
     pub metadata_files: Vec<(PathBuf, Vec<u8>)>,
-    pub resources: ModelResources,
+    pub resources: VoiceResources,
     pub main_emotion: Option<String>,
     pub emotion_bindings: Vec<EmotionBinding>,
 }

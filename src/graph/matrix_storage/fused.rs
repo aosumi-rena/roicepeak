@@ -14,6 +14,16 @@ pub struct FusedMatrix {
 }
 
 impl FusedMatrix {
+    pub(super) fn batch(&self, input: &[f32], output: &mut [f32]) -> Result<()> {
+        crate::tensor::product::columns(
+            input,
+            &self.coefficients,
+            self.inputs,
+            self.outputs,
+            self.stride,
+            output,
+        )
+    }
     pub fn new(weight: Tensor) -> Result<Self> {
         let outputs = weight.rows();
         let inputs = weight.cols();

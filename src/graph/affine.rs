@@ -9,6 +9,36 @@ pub struct Affine {
 }
 
 impl Affine {
+    pub(crate) fn run_batched(&self, input: &Tensor, budget: &mut Budget) -> Result<Tensor> {
+        if input.rows() < 4 || self.weight.is_quantized() {
+            return self.run(input, budget);
+        }
+        let inputs = self.weight.cols();
+        let outputs = self.weight.rows();
+        if input.cols() != inputs {
+            return Err(invalid("affine input dimension"));
+        }
+        budget.spend(
+            input.rows().saturating_mul(self.weight.elements()),
+            input.rows().saturating_mul(outputs),
+        )?;
+        let mut y = Tensor::zeros(input.rows(), outputs)?;
+        let plan = super::parallel::FallibleRows::grouped(input.rows(), self.weight.elements(), 16);
+        plan.execute(y.values_mut(), outputs, |first, part| {
+            let n = part.len() / outputs;
+            self.weight
+                .batch_float(&input.values()[first * inputs..(first + n) * inputs], part)?;
+            if let Some(bias) = &self.bias {
+                for row in part.chunks_exact_mut(outputs) {
+                    for (v, &b) in row.iter_mut().zip(bias) {
+                        *v += b;
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(y)
+    }
     pub fn estimated_bytes(&self) -> usize {
         crate::memory::sum([
             self.weight.estimated_bytes(),

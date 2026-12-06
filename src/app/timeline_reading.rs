@@ -9,6 +9,7 @@ pub(super) struct Editor {
     text: String,
     original: String,
     language: Option<Language>,
+    alternate: Option<Language>,
     composition: super::composition::Composition,
     field_id: Option<egui::Id>,
     rect: Option<Rect>,
@@ -36,6 +37,7 @@ impl Editor {
         word: &Word,
         card: Rect,
         basis_current: bool,
+        semantic: bool,
         locale: Locale,
         error: &mut Option<String>,
     ) -> bool {
@@ -74,16 +76,31 @@ impl Editor {
             let Some(language) = language.filter(|_| response.clicked()) else {
                 return false;
             };
-            let Some(state) = block
-                .sentences
-                .iter()
-                .find(|sentence| sentence.id == word.sentence_id)
-                .and_then(|sentence| sentence.words.get(word.token))
-            else {
+            let Some(sentence) = block.sentences.iter().find(|s| s.id == word.sentence_id) else {
+                return false;
+            };
+            let Some(state) = sentence.words.get(word.token) else {
                 return false;
             };
             self.target = Some(target);
             self.language = Some(language);
+            self.alternate = Language::from_name(&block.narrator.language)
+                .filter(|base| {
+                    semantic
+                        && sentence.query.raw.get(word.token).is_some_and(|raw| {
+                            raw.language == base.token_id()
+                                && base.english_loan_reading(&raw.surface).is_some()
+                        })
+                })
+                .and_then(|base| {
+                    if language == base {
+                        Some(Language::English)
+                    } else if language == Language::English {
+                        Some(base)
+                    } else {
+                        None
+                    }
+                });
             self.text = language.format_reading(&state.token().syllables);
             self.original.clone_from(&self.text);
             self.composition = super::composition::Composition::default();
@@ -183,12 +200,19 @@ impl Editor {
         let language = Language::from_token_id(word.language)
             .filter(|language| Some(*language) == self.language)
             .ok_or("Edited language changed")?;
-        let syllables = language
+        let (language, syllables) = language
             .edit_reading(&self.text)
+            .map(|reading| (language, reading))
+            .or_else(|err| {
+                let alternate = self.alternate.ok_or(err)?;
+                alternate
+                    .edit_reading(&self.text)
+                    .map(|reading| (alternate, reading))
+            })
             .map_err(|error| error.to_string())?;
         let token = roicepeak::phonemes::Token {
             text: word.surface.clone(),
-            language: word.language,
+            language: language.token_id(),
             pos: word.pos,
             syllables,
         };
@@ -199,14 +223,23 @@ impl Editor {
         Ok(changed)
     }
 
-    fn pronunciation_hint(&self, locale: Locale) -> &'static str {
-        let message = match self.language.unwrap_or(Language::Japanese) {
-            Language::Japanese => "Please input a pronunciation using kanas.",
-            Language::Mandarin => "Enter pinyin with tone numbers, e.g. yin2 hang2.",
-            Language::English => "Enter ARPAbet with stress, e.g. HH AH0 L OW1.",
-            Language::Cantonese => "Enter Jyutping with tone numbers, e.g. nei5 hou2.",
+    fn pronunciation_hint(&self, locale: Locale) -> String {
+        let hint = |language| {
+            crate::app::i18n::text(
+                locale,
+                match language {
+                    Language::Japanese => "Please input a pronunciation using kanas.",
+                    Language::Mandarin => "Enter pinyin with tone numbers, e.g. yin2 hang2.",
+                    Language::English => "Enter ARPAbet with stress, e.g. HH AH0 L OW1.",
+                    Language::Cantonese => "Enter Jyutping with tone numbers, e.g. nei5 hou2.",
+                },
+            )
         };
-        crate::app::i18n::text(locale, message)
+        let current = hint(self.language.unwrap_or(Language::Japanese));
+        match self.alternate {
+            Some(other) => format!("{current}\n{}", hint(other)),
+            None => current.to_owned(),
+        }
     }
 }
 
@@ -252,7 +285,7 @@ pub(super) fn finish_pointer_edit(
                 match editor.commit(block) {
                     Ok(value) => changed = value,
                     Err(_) => {
-                        *error = Some(editor.pronunciation_hint(locale).into());
+                        *error = Some(editor.pronunciation_hint(locale));
                     }
                 }
             }

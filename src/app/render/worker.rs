@@ -127,40 +127,52 @@ impl Worker {
                             ledger.record(&profile);
                         }
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let (result, operators) = roicepeak::graph::profiling::capture(|| {
-                                if kind != JobKind::Prepare {
-                                    cache.reserve_audio(&job.request, generation);
-                                }
-                                if let Some(plan) = job.prepared_playback
-                                    && reusable_plan(
-                                        &plan,
-                                        &job.request,
+                            let (result, operators) =
+                                kind.capture(&worker_shared, generation, || {
+                                    if let Some(serial) = &job.serial
+                                        && let Some(error) = serial.error.get()
+                                    {
+                                        return Err(Error(error.clone()));
+                                    }
+                                    if kind != JobKind::Prepare {
+                                        cache.reserve_audio(&job.request, generation);
+                                    }
+                                    if let Some(plan) = job.prepared_playback {
+                                        if reusable_plan(
+                                            &plan,
+                                            &job.request,
+                                            &mut cache,
+                                            &worker_shared,
+                                            generation,
+                                            &mut profile,
+                                        )? {
+                                            profile.playback_plan_reused = true;
+                                            if let Some(session) = &job.early_playback {
+                                                return Ok(Outcome::Playback(Arc::clone(session)));
+                                            }
+                                            return playback_session(
+                                                plan,
+                                                generation,
+                                                playback_wake.clone(),
+                                                job.playback_block,
+                                                job.playback_start,
+                                            )
+                                            .map_err(Error);
+                                        } else if job.early_playback.is_some() {
+                                            return Err(Error(super::STALE_VOICE.into()));
+                                        }
+                                    }
+                                    perform(
+                                        job.request,
                                         &mut cache,
                                         &worker_shared,
                                         generation,
+                                        kind,
                                         &mut profile,
-                                    )?
-                                {
-                                    profile.playback_plan_reused = true;
-                                    return playback_session(
-                                        plan,
-                                        generation,
-                                        playback_wake.clone(),
-                                        job.playback_block,
-                                        job.playback_start,
+                                        progress.as_mut(),
+                                        job.serial.as_deref(),
                                     )
-                                    .map_err(Error);
-                                }
-                                perform(
-                                    job.request,
-                                    &mut cache,
-                                    &worker_shared,
-                                    generation,
-                                    kind,
-                                    &mut profile,
-                                    progress.as_mut(),
-                                )
-                            });
+                                });
                             merge_operators(&mut profile, operators);
                             result
                         }))
@@ -174,6 +186,11 @@ impl Worker {
                         .map_err(|e| e.to_string());
                         let result = if kind == JobKind::Playback {
                             result.and_then(|outcome| match outcome {
+                                Outcome::Prepare(_) if job.early_playback.is_some() => {
+                                    Ok(Outcome::Playback(Arc::clone(
+                                        job.early_playback.as_ref().unwrap(),
+                                    )))
+                                }
                                 Outcome::Prepare(plan) => playback_session(
                                     Arc::new(plan),
                                     generation,
@@ -187,6 +204,11 @@ impl Worker {
                         } else {
                             result
                         };
+                        if let Err(error) = &result
+                            && let Some(serial) = &job.serial
+                        {
+                            let _ = serial.error.set(error.clone());
+                        }
                         let mut previous_playback = None;
                         let mut handoff = if kind == JobKind::Prepare {
                             worker_shared.pending.lock().ok()
@@ -216,7 +238,10 @@ impl Worker {
                             kind.current(&worker_shared).load(Ordering::Acquire) == generation;
                         let status = if !current {
                             "cancelled_or_superseded"
-                        } else if result.is_ok() && kind == JobKind::Playback {
+                        } else if result.is_ok()
+                            && kind == JobKind::Playback
+                            && job.early_playback.is_none()
+                        {
                             "playback_planned"
                         } else if result.is_ok() {
                             "succeeded"
@@ -234,7 +259,12 @@ impl Worker {
                                 Outcome::Prepare(prepared) => {
                                     prepared.profile = profile.clone();
                                 }
-                                Outcome::Playback(_) => {}
+                                Outcome::Playback(session) => {
+                                    if job.early_playback.is_some() {
+                                        profile.output_samples = session.available_samples();
+                                        profile.sample_rate = SAMPLE_RATE;
+                                    }
+                                }
                             }
                             outcome
                         });
@@ -271,6 +301,7 @@ impl Worker {
                                         (_, result) => **destination = Some((generation, result)),
                                     }
                                 }
+                                Some(Publication::Playback(_)) if job.early_playback.is_some() => {}
                                 Some(Publication::Playback(destination)) => {
                                     **destination = Some((
                                         generation,
@@ -345,7 +376,7 @@ impl Worker {
                 pending
                     .active_preparation
                     .as_ref()
-                    .map(|(generation, _)| *generation)
+                    .map(|(generation, _, _)| *generation)
             })
             .is_some_and(|generation| {
                 generation == self.shared.prepare_generation.load(Ordering::Acquire)
@@ -443,6 +474,7 @@ impl Worker {
         let generation = previous + 1;
         profile.generation = generation;
         let mut awaiting_preparation = None;
+        let mut inherited = None;
         if kind == JobKind::Playback && prepared_playback.is_none() {
             let preparing = self.shared.prepare_generation.load(Ordering::Acquire);
             if prepare_result.as_ref().is_some_and(|(generation, result)| {
@@ -455,20 +487,46 @@ impl Worker {
                     .take()
                     .and_then(|(_, result)| result.ok())
                     .map(Arc::new);
-            } else if let Some((generation, active)) = &pending.active_preparation
+            } else if let Some((generation, active, serial)) = &pending.active_preparation
                 && *generation == preparing
                 && active.same_inputs(&request)
             {
                 awaiting_preparation = Some(preparing);
+                inherited = serial.clone();
             }
         }
         kind.current(&self.shared)
             .store(generation, Ordering::Release);
         kind.busy(&self.shared).store(generation, Ordering::Release);
+        let request = Arc::new(request);
+        let serial = if kind == JobKind::Prepare {
+            super::serial::Serial::for_request(&request)
+        } else if kind == JobKind::Playback
+            && prepared_playback.is_none()
+            && playback_block.is_none()
+            && playback_start == 0.0
+        {
+            if awaiting_preparation.is_some() {
+                inherited
+            } else {
+                super::serial::Serial::for_request(&request)
+            }
+        } else {
+            None
+        };
+        let early_playback = (kind == JobKind::Playback)
+            .then(|| {
+                serial
+                    .as_ref()
+                    .map(|s| Playback::sequential(Arc::clone(s), generation, self.wake.clone()))
+            })
+            .flatten();
         let job = Job {
             generation,
             kind,
-            request: Arc::new(request),
+            request,
+            serial,
+            early_playback: early_playback.clone(),
             submitted,
             profile: profile.clone(),
             playback_start,
@@ -493,7 +551,9 @@ impl Worker {
                 replaced.extend(pending.prepare.replace(job));
             }
             JobKind::Playback => {
-                *playback_result = None;
+                *playback_result = early_playback
+                    .as_ref()
+                    .map(|s| (generation, Ok(Arc::clone(s))));
                 *prepare_result = None;
                 if awaiting_preparation.is_none() {
                     self.shared.prepare_generation.store(0, Ordering::Release);
@@ -501,10 +561,11 @@ impl Worker {
                 }
                 replaced.extend(pending.prepare.take());
                 replaced.extend(pending.playback.replace(job));
-                if let Ok(live) = self.shared.playback_session.lock() {
+                if let Ok(mut live) = self.shared.playback_session.lock() {
                     if let Some(session) = live.as_ref().and_then(std::sync::Weak::upgrade) {
                         session.cancel();
                     }
+                    *live = early_playback.as_ref().map(Arc::downgrade);
                 }
             }
         }
@@ -548,8 +609,26 @@ impl Worker {
         (result.0 == self.shared.prepare_generation.load(Ordering::Acquire)).then_some(result.1)
     }
     pub fn poll_playback(&mut self) -> Option<Result<Arc<Playback>, String>> {
-        let result = self.shared.playback_result.lock().ok()?.take()?;
-        (result.0 == self.shared.playback_generation.load(Ordering::Acquire)).then_some(result.1)
+        let mut pending = self.shared.playback_result.lock().ok()?;
+        if pending.as_ref().is_some_and(|(_, r)| {
+            r.as_ref().is_ok_and(|s| {
+                s.serial().is_some() && s.available_samples() == 0 && s.failure().is_none()
+            })
+        }) {
+            return None;
+        }
+        let result = pending.take()?;
+        (result.0 == self.shared.playback_generation.load(Ordering::Acquire)).then(|| {
+            result.1.and_then(|source| {
+                if source.available_samples() == 0
+                    && let Some(error) = source.failure()
+                {
+                    Err(error.to_owned())
+                } else {
+                    Ok(source)
+                }
+            })
+        })
     }
     pub fn cancel(&mut self) {
         self.shared.generation.store(0, Ordering::Release);

@@ -47,6 +47,9 @@ pub(crate) struct WordCursor {
 impl PlaybackGuide {
     pub(crate) fn replace(&mut self, blocks: &[RenderedBlock]) {
         *self = Self::default();
+        self.extend(blocks);
+    }
+    pub(crate) fn extend(&mut self, blocks: &[RenderedBlock]) {
         for block in blocks.iter().filter(|block| block.duration > 0.0) {
             let mut words = Vec::new();
             for sentence in &block.timing {

@@ -28,6 +28,11 @@ sha2 = { version = "=0.11.1", default-features = false }
 flacenc = { version = "=0.5.1", default-features = false }
 encoding_rs = { version = "=0.8.35" }
 pinyin = { version = "=0.11.0", default-features = false, features = ["with_tone_num_end"] }
+world-rs = "=0.1.0"
+half = { version = "=2.7.1", default-features = false }
+matrixmultiply = "=0.3.11"
+libm = "=0.2.16"
+unicode-normalization = { version = "=0.1.26", default-features = false }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 safe_arch = { version = "=1.2.0", default-features = false }

@@ -674,10 +674,19 @@ pub(crate) fn show(
     id: Id,
     open: Option<egui::SetOpenCommand>,
     rows: &[Row<'_>; 4],
+    word_action: Option<&str>,
 ) -> Option<usize> {
-    let mut items = Vec::with_capacity(5);
+    let mut items = Vec::with_capacity(rows.len() + 2);
     for (index, row) in rows.iter().enumerate() {
         if index == 2 {
+            if let Some(text) = word_action {
+                items.push(Item::Action {
+                    text,
+                    shortcut: String::new(),
+                    enabled: true,
+                    action: rows.len(),
+                });
+            }
             items.push(Item::Separator);
         }
         items.push(Item::Action {

@@ -1,4 +1,4 @@
-use crate::app::{dictionary::Snapshot, document::Project};
+use crate::app::{dictionary::Snapshot, document::Project, render::Config};
 use std::{
     path::PathBuf,
     sync::{Arc, Condvar, Mutex},
@@ -7,6 +7,7 @@ use std::{
 struct Job {
     generation: u64,
     project: Project,
+    config: Option<Config>,
     dictionary_path: Option<PathBuf>,
     dictionary: Snapshot,
 }
@@ -50,6 +51,7 @@ impl Worker {
     pub(crate) fn submit(
         &mut self,
         project: Project,
+        config: Option<Config>,
         dictionary_path: Option<PathBuf>,
         dictionary: Snapshot,
     ) -> Result<u64, String> {
@@ -73,6 +75,7 @@ impl Worker {
         state.pending = Some(Job {
             generation,
             project,
+            config,
             dictionary_path,
             dictionary,
         });
@@ -118,11 +121,17 @@ fn run(shared: Arc<Shared>) {
         let Job {
             generation,
             project,
+            config,
             dictionary_path,
             dictionary,
         } = job;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::app::save_lexical::prepare(&project, dictionary_path.as_deref(), &dictionary)
+            crate::app::save_lexical::prepare(
+                &project,
+                config.as_ref(),
+                dictionary_path.as_deref(),
+                &dictionary,
+            )
         }))
         .unwrap_or_else(|_| Err("Lexical save preparation failed".into()));
         drop(project);

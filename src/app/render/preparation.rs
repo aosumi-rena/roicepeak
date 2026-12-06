@@ -32,6 +32,7 @@ pub(super) struct QueryKey {
     pub(super) token_signature: Vec<u8>,
     pub(super) weights: Vec<f32>,
     pub(super) predict: Option<Vec<Vec<bool>>>,
+    pub(super) semantic_lexical_fallback: Option<Vec<Vec<bool>>>,
     pub(super) accent_codes: Option<Vec<u32>>,
 }
 impl QueryKey {
@@ -111,14 +112,20 @@ pub(super) fn analyze(
     cache: &Cache,
     text: &str,
     language: Language,
+    voice: &Arc<CachedVoice>,
     user: Option<&UserDictionary>,
     dictionary: &Arc<Vec<Entry>>,
     stamp: &[Stamp],
     profile: &mut RenderProfile,
 ) -> CoreResult<Arc<Analysis>> {
+    let lexicon = voice.manifest.synth.semantic_lexicon();
     if let Some(entry) = cache.queries.iter().find(|entry| {
         entry.key.text == text
             && entry.key.language == language
+            && match lexicon {
+                Some(_) => std::ptr::eq(entry.owner.as_ptr(), Arc::as_ptr(voice)),
+                None => !entry.key.voice.resources.semantic(),
+            }
             && entry.key.dictionary.as_ref() == dictionary.as_ref()
             && entry.key.dictionary_stamp.as_slice() == stamp
     }) {
@@ -126,14 +133,16 @@ pub(super) fn analyze(
         return Ok(Arc::clone(&entry.raw_analysis));
     }
     let started = Instant::now();
-    let result = language.analyze(
-        text,
-        cache
-            .dictionary
-            .as_ref()
-            .zip(user)
-            .map(|(entry, user)| (&entry.tagger, user)),
-    );
+    let dictionary = cache
+        .dictionary
+        .as_ref()
+        .zip(user)
+        .map(|(entry, user)| (&entry.tagger, user));
+    let result = if let Some(lexicon) = lexicon {
+        lexicon.analyze(language, text)
+    } else {
+        language.analyze(text, dictionary)
+    };
     profile.text_analysis_seconds += started.elapsed().as_secs_f64();
     let analysis = result?;
     profile.analyzed_units += 1;
@@ -155,6 +164,7 @@ pub(super) fn query(
         || key.model_stamp != voice.stamp
         || key.voice.as_ref() != voice.binding.as_ref()
         || key.predict != edits.predict
+        || key.semantic_lexical_fallback != edits.semantic_lexical_fallback
         || key.accent_codes != edits.accent_codes
         || key.token_signature
             != crate::app::document::state::token_signature(analysis).map_err(roicepeak::Error)?
@@ -181,7 +191,10 @@ pub(super) fn query(
     }
     profile.query_cache_misses += 1;
     let started = Instant::now();
-    let mut budget = super::engine::budget();
+    let mut budget = voice
+        .manifest
+        .synth
+        .inference_budget(&analysis.tokens, super::engine::budget());
     let result = voice.manifest.synth.prepare_edited_profiled(
         &analysis.tokens,
         &key.weights,

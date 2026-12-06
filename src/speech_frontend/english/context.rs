@@ -1,5 +1,51 @@
 use super::ascii_form;
 
+pub(super) fn named_a(text: &str, start: usize, end: usize) -> bool {
+    let (_, previous) = preceding_word(&text[..start]);
+    if previous == "an" {
+        return true;
+    }
+    if !matches!(&text[start..end], "A" | "Ａ") {
+        return false;
+    }
+    if text[end..].starts_with(|c| ascii_form(c).is_ascii_digit()) {
+        return true;
+    }
+    let after = text[end..].trim_start();
+    if after
+        .chars()
+        .next()
+        .is_none_or(|ch| !ascii_form(ch).is_ascii_alphanumeric())
+    {
+        return true;
+    }
+    let next = after.split(word_boundary).next().unwrap_or_default();
+    matches!(
+        previous.as_str(),
+        "letter" | "grade" | "vitamin" | "plan" | "option" | "type" | "class"
+    ) || matches!(folded(next).as_str(), "is" | "was" | "or" | "and")
+}
+
+pub(super) fn weak_form(source: &str, next_vowel: bool) -> Option<&'static str> {
+    if source.len() > 9
+        || source
+            .chars()
+            .map(ascii_form)
+            .all(|ch| ch.is_ascii_uppercase())
+    {
+        return None;
+    }
+    match folded(source).as_str() {
+        "the" if next_vowel => Some("DH IY0"),
+        "to" if next_vowel => Some("T UW0"),
+        "to" => Some("T AH0"),
+        "an" => Some("AH0 N"),
+        "of" => Some("AH0 V"),
+        "for" => Some("F ER0"),
+        _ => None,
+    }
+}
+
 pub(super) fn pronunciation(word: &str, before: &str, after: &str) -> Option<&'static str> {
     if !matches!(
         word,

@@ -1,4 +1,4 @@
-use roicepeak::speech_frontend::Language;
+use crate::speech_frontend::Language;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -9,7 +9,7 @@ const DELIMITERS: [&str; 13] = [
 
 const ENGLISH_DELIMITERS: [&str; 4] = ["!", "． ", ".　", "．　"];
 
-pub(crate) fn ends_with_delimiter(text: &str, language: &str) -> bool {
+pub fn ends_with_delimiter(text: &str, language: &str) -> bool {
     let english = language == "english";
     let ends = DELIMITERS
         .iter()

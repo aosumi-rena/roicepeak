@@ -8,7 +8,7 @@ use crate::{
     stylebook::Offsets,
     synthesis::{Edits, Models, Parameters, Render, Synthesizer},
 };
-pub use resources::{CharacterCacheResources, ModelResources};
+pub use resources::{CharacterCacheResources, ModelResources, NeuralResources, VoiceResources};
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -21,7 +21,7 @@ pub struct Manifest {
     pub parameters: Parameters,
     pub edits: Edits,
 }
-fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn bytes(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let file = File::open(path)?;
     if !file.metadata()?.is_file() || file.metadata()?.len() > limit as u64 {
         return Err(invalid("model input must be a bounded regular file"));
@@ -79,6 +79,10 @@ impl Manifest {
                 "am",
                 "vocoder",
                 "stylebook",
+                "duration_model",
+                "rnni_speaker",
+                "intonation_model",
+                "acoustic_model",
                 "spkvec",
                 "speaker",
                 "weights",
@@ -191,6 +195,25 @@ impl Manifest {
             phones,
             custom.as_deref(),
         )?;
+        let duration = fields.get("duration_model").map(|s| resolve(s));
+        let intonation = fields.get("intonation_model").map(|s| resolve(s));
+        let acoustic = fields.get("acoustic_model").map(|s| resolve(s));
+        if duration.is_some()
+            || intonation.is_some()
+            || acoustic.is_some()
+            || fields.contains_key("rnni_speaker")
+        {
+            let speaker = fields
+                .get("rnni_speaker")
+                .ok_or_else(|| invalid("Missing RNNI speaker"))?;
+            NeuralResources {
+                duration,
+                intonation,
+                acoustic,
+                speaker: (**speaker).to_owned(),
+            }
+            .load(&mut synth)?;
+        }
         let effect_bytes = |key: &str| {
             fields
                 .get(key)
@@ -286,6 +309,8 @@ impl Manifest {
             })
             .collect::<Result<_>>()?;
         let edits = Edits {
+            semantic_language: None,
+            semantic_lexical_fallback: None,
             accent_codes,
             predict: None,
             seed_base: fields

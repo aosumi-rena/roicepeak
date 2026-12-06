@@ -111,7 +111,7 @@ impl Matrix {
         match self {
             Self::Dense(weight) => {
                 if !Context::detected().fused {
-                    return Err(invalid("float matrix CPU features are unavailable"));
+                    return Ok(Self::Dense(weight));
                 }
                 Ok(Self::Fused(fused::FusedMatrix::new(weight)?))
             }
@@ -164,7 +164,38 @@ impl Matrix {
     ) -> Result<()> {
         match self {
             Self::Fused(matrix) => matrix.product_into(input, output, mode),
+            Self::Dense(matrix) => {
+                if input.len() != matrix.cols() || output.len() != matrix.rows() {
+                    return Err(invalid("float matrix product dimensions differ"));
+                }
+                for (row, value) in matrix.values().chunks_exact(input.len()).zip(output) {
+                    let start = if matches!(mode, Accumulate::Replace) {
+                        0.0
+                    } else {
+                        *value
+                    };
+                    *value = row
+                        .iter()
+                        .zip(input)
+                        .fold(start, |sum, (&weight, &x)| weight.mul_add(x, sum));
+                }
+                Ok(())
+            }
             _ => self.quantized_product_into(input, output, mode, workspace),
+        }
+    }
+
+    pub(super) fn batch_float(&self, input: &[f32], output: &mut [f32]) -> Result<()> {
+        match self {
+            Self::Dense(matrix) => crate::tensor::product::rows(
+                input,
+                matrix.values(),
+                matrix.cols(),
+                matrix.rows(),
+                output,
+            ),
+            Self::Fused(matrix) => matrix.batch(input, output),
+            _ => Err(invalid("Expected floating-point matrix")),
         }
     }
 }

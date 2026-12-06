@@ -139,6 +139,11 @@ impl EditorApp {
         let Some(block) = self.project.blocks.get_mut(index) else {
             return;
         };
+        let semantic = self
+            .render_config
+            .as_ref()
+            .and_then(|c| c.binding(&block.narrator).ok())
+            .is_some_and(|b| b.resources.semantic());
         let block_id = block.id;
         let key = cursor
             .filter(|word| word.block == block.id)
@@ -403,6 +408,7 @@ impl EditorApp {
                                 &word,
                                 card,
                                 self.query_basis_current,
+                                semantic,
                                 self.locale,
                                 &mut self.error,
                             ) {
@@ -426,6 +432,7 @@ impl EditorApp {
                             card,
                             mode,
                             self.query_basis_current,
+                            semantic,
                             self.locale,
                         ) {
                             self.query_basis_current = false;

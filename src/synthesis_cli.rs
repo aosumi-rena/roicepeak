@@ -1,3 +1,4 @@
+mod rnni_cli;
 use roicepeak::{
     Error, Result,
     compare::compare,
@@ -7,6 +8,7 @@ use roicepeak::{
     normalization::Normalizer,
     tensor::{MAX_FILE_BYTES, Tensor},
 };
+mod alignment_cli;
 mod cli_text;
 use std::{
     fs::{File, OpenOptions},
@@ -78,11 +80,24 @@ fn infer(
     write_tensor(output, &y)?;
     Ok(true)
 }
+fn read_tokens(path: &str) -> Result<Vec<roicepeak::phonemes::Token>> {
+    let bytes = read(path, 16 * 1024 * 1024)?;
+    roicepeak::phonemes::parse_tsv(
+        std::str::from_utf8(&bytes).map_err(|_| Error("token TSV must be UTF-8".into()))?,
+    )
+}
 fn execute(args: &[String]) -> Result<bool> {
+    if rnni_cli::execute(args)? {
+        return Ok(true);
+    }
     if let Some(result) = cli_text::execute(args) {
         return result;
     }
     match args {
+        [cmd, lang, rest @ ..] if cmd == "analyze-text" => {
+            alignment_cli::run(lang, rest)?;
+            Ok(true)
+        }
         [cmd, dic, input, output] if cmd == "tokenize" => {
             let bytes = read(input, 65_536)?;
             let text = std::str::from_utf8(&bytes)
@@ -131,6 +146,7 @@ fn execute(args: &[String]) -> Result<bool> {
                 "pitch",
                 "physical",
                 "pcm",
+                "envelope",
                 "all",
             ]
             .contains(&stage.as_str())
@@ -620,7 +636,7 @@ fn execute(args: &[String]) -> Result<bool> {
         }
         [cmd] if cmd == "--help" || cmd == "help" => {
             println!(
-                "ROICEPEAK 0.1.0 — explicit model inference\n\ninspect MODEL\ntokenize DIC INPUT_UTF8.txt NEW_OUTPUT.tsv\nanalyze-japanese DIC INPUT_UTF8.txt NEW_DIRECTORY\nrender-text MODELS.tsv DIC INPUT_UTF8.txt STAGE_OR_ALL NEW_OUTPUT\ninfer MODEL INPUT NEW_OUTPUT\ninfer-conditioned MODEL INPUT CONDITION NEW_OUTPUT\ninfer-node MODEL CHILD_PATH INPUT NEW_OUTPUT\ninfer-node-conditioned MODEL CHILD_PATH INPUT CONDITION NEW_OUTPUT\ntensor MODEL CHILD_PATH NEW_OUTPUT\nnormalize MODEL CHILD_PATH INPUT NEW_OUTPUT forward|forward-clipped|inverse\nembed-words MODEL WORDS.txt NEW_OUTPUT\nlanguage MODEL WORDS.txt NEW_OUTPUT\nencode-phones PE_MODEL TOKENS.tsv NEW_OUTPUT\nphone-refs PE_MODEL TOKENS.tsv NEW_OUTPUT\nspeaker-vector MODEL OWNER_PATH SPEAKER NEW_OUTPUT\nmix-style MODEL WEIGHTS OFFSETS PHONEMES_OR_DASH NEW_OUTPUT\nrender-phones MODELS.tsv TOKENS.tsv STAGE_OR_ALL NEW_OUTPUT\nprosody IM ACC LINGUISTIC LM WORD_INDEX CODES_OR_DASH IM_SPEAKER ACC_SPEAKER STYLE FORMAT NEW_OUTPUT\nlegacy-acoustic MODEL FEATURES CONTROLS STYLE SPEAKER NEW_OUTPUT\nmodern-pitch MODEL LINGUISTIC CONTROLS STYLE SPEAKER NOISE_OR_DASH NEW_OUTPUT\nmodern-acoustic MODEL LINGUISTIC CONTROLS PITCH STYLE SPEAKER NOISE_OR_DASH NEW_OUTPUT\nsample-node MODEL CHILD_PATH FEATURES CONTEXT NOISE SHAPE OFFSET NEW_OUTPUT\nframe-noise PLAN.tsv CHANNELS SCALE fixed|stream NEW_OUTPUT\nlf-source PHYSICAL SHAPE GAIN NEW_OUTPUT\nvocoder-stage MODEL PHYSICAL STAGE NEW_OUTPUT\nwave INPUT SAMPLE_RATE f32|s16|s24 NEW_OUTPUT.wav\ncompare REFERENCE ACTUAL ABS_TOL REL_TOL\n\nTensors use RMAT. Outputs must not exist. Plain DNNI v1/v2 only."
+                "ROICEPEAK 0.1.0 — explicit model inference\n\ninspect MODEL\npredict-durations MODEL.rnni SPEAKER TOKENS.tsv NEW_OUTPUT\npredict-intonation MODEL.rnni SPEAKER TOKENS.tsv\napply-contour LANG STRENGTH KNOTS PHYSICAL CENTS_OR_DASH NEW_OUTPUT\nrender-envelope FRAMES NEW_OUTPUT\npredict-envelope MODEL SPEAKER TOKENS.tsv FRAMES NEW_OUTPUT [CENTS [FRAME_CENTS]]\nspeak-rnni DURATION ACOUSTIC SPEAKER LANGUAGE INPUT_UTF8.txt NEW_OUTPUT.wav\ntokenize DIC INPUT_UTF8.txt NEW_OUTPUT.tsv\nanalyze-text LANGUAGE [JAPANESE_DICTIONARY | --semantic LEXICON [--readings MODEL.rnni]] (JSON strings on stdin)\nsemantic-phones LEXICON LANGUAGE INPUT_UTF8.txt [--readings MODEL.rnni] [--strict]\nspeak-semantic ROOT PROFILE LANGUAGE INPUT_UTF8.txt NEW_OUTPUT.wav [SEED]\nanalyze-japanese DIC INPUT_UTF8.txt NEW_DIRECTORY\nrender-text MODELS.tsv DIC INPUT_UTF8.txt STAGE_OR_ALL NEW_OUTPUT\ninfer MODEL INPUT NEW_OUTPUT\ninfer-conditioned MODEL INPUT CONDITION NEW_OUTPUT\ninfer-node MODEL CHILD_PATH INPUT NEW_OUTPUT\ninfer-node-conditioned MODEL CHILD_PATH INPUT CONDITION NEW_OUTPUT\ntensor MODEL CHILD_PATH NEW_OUTPUT\nnormalize MODEL CHILD_PATH INPUT NEW_OUTPUT forward|forward-clipped|inverse\nembed-words MODEL WORDS.txt NEW_OUTPUT\nlanguage MODEL WORDS.txt NEW_OUTPUT\nencode-phones PE_MODEL TOKENS.tsv NEW_OUTPUT\nphone-refs PE_MODEL TOKENS.tsv NEW_OUTPUT\nspeaker-vector MODEL OWNER_PATH SPEAKER NEW_OUTPUT\nmix-style MODEL WEIGHTS OFFSETS PHONEMES_OR_DASH NEW_OUTPUT\nrender-phones MODELS.tsv TOKENS.tsv STAGE_OR_ALL NEW_OUTPUT\nprosody IM ACC LINGUISTIC LM WORD_INDEX CODES_OR_DASH IM_SPEAKER ACC_SPEAKER STYLE FORMAT NEW_OUTPUT\nlegacy-acoustic MODEL FEATURES CONTROLS STYLE SPEAKER NEW_OUTPUT\nmodern-pitch MODEL LINGUISTIC CONTROLS STYLE SPEAKER NOISE_OR_DASH NEW_OUTPUT\nmodern-acoustic MODEL LINGUISTIC CONTROLS PITCH STYLE SPEAKER NOISE_OR_DASH NEW_OUTPUT\nsample-node MODEL CHILD_PATH FEATURES CONTEXT NOISE SHAPE OFFSET NEW_OUTPUT\nframe-noise PLAN.tsv CHANNELS SCALE fixed|stream NEW_OUTPUT\nlf-source PHYSICAL SHAPE GAIN NEW_OUTPUT\nvocoder-stage MODEL PHYSICAL STAGE NEW_OUTPUT\nwave INPUT SAMPLE_RATE f32|s16|s24 NEW_OUTPUT.wav\ncompare REFERENCE ACTUAL ABS_TOL REL_TOL\n\nTensors use RMAT. Outputs must not exist. Models use DNNI v1/v2 or RNNI v1."
             );
             Ok(true)
         }

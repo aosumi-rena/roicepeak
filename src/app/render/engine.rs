@@ -51,6 +51,29 @@ pub(super) fn weights(
     policy: roicepeak::scalar_layers::ValuePolicy,
 ) -> CoreResult<Vec<f32>> {
     let names = voice.manifest.synth.emotions();
+    if binding.resources.neutral_only() || binding.resources.semantic() {
+        for key in parameters
+            .emotions
+            .keys()
+            .chain(corrections.emotions.keys())
+        {
+            let value = |p: &Parameters| {
+                p.emotions
+                    .get(key)
+                    .copied()
+                    .unwrap_or_default()
+                    .normalized()
+            };
+            if !names.contains(key) && value(parameters) + value(corrections) != 0.0 {
+                return Err(Error(format!(
+                    "Standalone RNNI voice does not provide the requested style {key:?}"
+                )));
+            }
+        }
+        if binding.resources.neutral_only() {
+            return Ok(vec![1.0]);
+        }
+    }
     let index = |name: &str| {
         names
             .iter()
@@ -258,15 +281,33 @@ pub(super) fn perform(
     kind: JobKind,
     profile: &mut RenderProfile,
     mut progress: Option<&mut super::progress::Reporter>,
+    serial: Option<&super::serial::Serial>,
 ) -> CoreResult<Outcome> {
-    checkpoint(shared, generation, kind)?;
+    let check = || {
+        checkpoint(shared, generation, kind)?;
+        if kind == JobKind::Playback && serial.is_some() {
+            let live = shared
+                .playback_session
+                .lock()
+                .map_err(|_| Error("Playback state unavailable".into()))?;
+            if live
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                .is_some_and(|session| session.generation == generation && session.cancelled())
+            {
+                return Err(Error("Synthesis cancelled".into()));
+            }
+        }
+        Ok(())
+    };
+    check()?;
     let (user_dictionary, dictionary_stamp) = dictionary(
         cache,
         &request,
         uses_japanese_dictionary(&request.project),
         profile,
     )?;
-    checkpoint(shared, generation, kind)?;
+    check()?;
     let keep_prepared_queries = kind != JobKind::Render || progress.is_some();
     let render_pairs = kind == JobKind::Render
         && std::thread::available_parallelism().is_ok_and(|workers| workers.get() >= 4);
@@ -278,8 +319,8 @@ pub(super) fn perform(
     let mut placed = Vec::new();
     let mut blocks = Vec::new();
     let mut prepared_units = Vec::new();
-    for block in &request.project.blocks {
-        checkpoint(shared, generation, kind)?;
+    for (block_index, block) in request.project.blocks.iter().enumerate() {
+        check()?;
         if !block.has_synthesis_units() {
             let position = planner.append(block, &[]).map_err(Error)?;
             blocks.push(RenderedBlock {
@@ -290,6 +331,14 @@ pub(super) fn perform(
                 sentences: Vec::new(),
                 timing: Vec::new(),
             });
+            if let Some(serial) = serial {
+                serial.append(
+                    block_index,
+                    blocks.last().unwrap(),
+                    &[],
+                    serial.known.load(std::sync::atomic::Ordering::Acquire),
+                )?;
+            }
             continue;
         }
         let units = block.sentence_ranges();
@@ -322,12 +371,11 @@ pub(super) fn perform(
             .volume_gain;
         let parameters = block.parameters.clone();
         let mut unit_audio = Vec::with_capacity(units.len());
-        let mut durations = Vec::with_capacity(units.len());
+        let mut sentence_samples = Vec::with_capacity(units.len());
         let mut unit_ranges = Vec::with_capacity(units.len());
         let mut unit_timing = Vec::with_capacity(units.len());
         let mut segments = Vec::new();
         let mut block_samples = 0usize;
-        let check = || checkpoint(shared, generation, kind);
         let mut remaining = units.as_slice();
         while let Some(first) = remaining.first() {
             let pair = render_pairs
@@ -340,7 +388,9 @@ pub(super) fn perform(
             for sentence in batch {
                 check()?;
                 let mut spec = super::unit::Spec {
-                    kind: if kind == JobKind::Playback {
+                    kind: if serial.is_some() {
+                        JobKind::Render
+                    } else if kind == JobKind::Playback {
                         JobKind::Prepare
                     } else {
                         kind
@@ -370,7 +420,7 @@ pub(super) fn perform(
                     if compiled.is_none() {
                         let voice_started = Instant::now();
                         profile.voice_requests += 1;
-                        let lease_result = cache.voice(&validated);
+                        let lease_result = cache.voice(&validated, language);
                         profile.voice_seconds += voice_started.elapsed().as_secs_f64();
                         let lease = lease_result?;
                         profile.voice_lease(&lease);
@@ -392,7 +442,12 @@ pub(super) fn perform(
                 }
             }
             let outputs = super::unit::batch::finish(prepared, cache, profile, generation, &check)?;
-            for (sentence, output) in batch.iter().zip(outputs) {
+            for (sentence, mut output) in batch.iter().zip(outputs) {
+                crate::app::document::state::project(&output.words, &mut output.segments);
+                if serial.is_some() {
+                    profile.prepared_units += 1;
+                    profile.prepared_phones += output.segments.len();
+                }
                 if let Some(progress) = progress.as_deref_mut() {
                     progress.complete(
                         block.id,
@@ -414,7 +469,7 @@ pub(super) fn perform(
                     .ok_or_else(|| {
                         Error("Block sentence timing exceeds the synthesis sample budget".into())
                     })?;
-                durations.push(output.samples as f64 / f64::from(SAMPLE_RATE));
+                sentence_samples.push(output.samples);
                 unit_timing.push(output.timing);
                 let start = segments.len();
                 segments.extend(output.segments);
@@ -432,7 +487,7 @@ pub(super) fn perform(
                 }
             }
         }
-        let position = planner.append(block, &durations).map_err(Error)?;
+        let position = planner.append(block, &sentence_samples).map_err(Error)?;
         let timing = position
             .sentences
             .iter()
@@ -460,6 +515,7 @@ pub(super) fn perform(
                 dictionary_stamp: dictionary_stamp.to_vec(),
             });
         }
+        let placed_start = placed.len();
         for (unit, pcm) in position.sentences.iter().zip(unit_audio) {
             placed.push((unit.sample_start, pcm));
         }
@@ -471,8 +527,17 @@ pub(super) fn perform(
             sentences: canonical,
             timing,
         });
+        if let Some(serial) = serial {
+            serial.append(
+                block_index,
+                blocks.last().unwrap(),
+                &placed[placed_start..],
+                position.sample_end,
+            )?;
+            placed.truncate(placed_start);
+        }
     }
-    checkpoint(shared, generation, kind)?;
+    check()?;
     let Request {
         config,
         project,
@@ -480,17 +545,21 @@ pub(super) fn perform(
     } = Arc::unwrap_or_clone(request);
     if kind != JobKind::Render {
         profile.cache_state(cache);
-        return Ok(Outcome::Prepare(PreparedProject {
+        let plan = PreparedProject {
             config,
             source: project,
             user_dictionary,
             blocks,
             units: prepared_units,
             profile: profile.clone(),
-            samples: planner.sample_count().map_err(Error)?,
-        }));
+            samples: planner.sample_count(),
+        };
+        if let Some(serial) = serial {
+            serial.finish(&plan)?;
+        }
+        return Ok(Outcome::Prepare(plan));
     }
-    let mut samples = vec![0.0f32; planner.sample_count().map_err(Error)?];
+    let mut samples = vec![0.0f32; planner.sample_count()];
     if samples.is_empty() {
         return Err(Error("Project contains no text to synthesize".into()));
     }

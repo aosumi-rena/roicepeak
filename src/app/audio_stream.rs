@@ -84,6 +84,10 @@ struct State {
     error: Arc<Mutex<Option<String>>>,
 }
 impl State {
+    fn device_samples(&self, samples: usize) -> u32 {
+        ((samples as u64 * u64::from(self.rate) + u64::from(SAMPLE_RATE) / 2)
+            / u64::from(SAMPLE_RATE)) as u32
+    }
     fn snapshot(&self) -> Option<(u64, u32, u32)> {
         let sequence = self.sequence.load(Ordering::Acquire);
         if sequence & 1 != 0 {
@@ -94,7 +98,13 @@ impl State {
         (self.sequence.load(Ordering::Acquire) == sequence).then_some((
             cursor,
             range as u32,
-            (range >> 32) as u32,
+            if (range >> 32) as u32 == u32::MAX {
+                self.source
+                    .final_samples()
+                    .map_or(u32::MAX, |n| self.device_samples(n))
+            } else {
+                (range >> 32) as u32
+            },
         ))
     }
     fn configure(&self, start: u32, end: u32, position: u32) {
@@ -140,9 +150,15 @@ impl Drop for Live {
     }
 }
 impl Live {
+    pub(super) fn duration(&self) -> f64 {
+        f64::from(
+            self.state
+                .device_samples(self.state.source.available_samples()),
+        ) / f64::from(self.state.rate)
+    }
     pub(super) fn range_seconds(&self) -> Option<(f64, f64)> {
         let (_, start, end) = self.state.snapshot()?;
-        (start < end && end <= self.state.len).then_some((
+        (start < end && end != u32::MAX && end <= self.state.len).then_some((
             f64::from(start) / f64::from(self.state.rate),
             f64::from(end) / f64::from(self.state.rate),
         ))
@@ -151,8 +167,13 @@ impl Live {
         (self.state.cursor.load(Ordering::Acquire) as u32) as f64 / f64::from(self.state.rate)
     }
     pub(super) fn seek(&self, seconds: f64, round_up: bool) {
-        let position =
-            super::seek_sample(seconds, self.state.rate, self.state.len as usize, round_up) as u32;
+        let position = super::seek_sample(
+            seconds,
+            self.state.rate,
+            self.state
+                .device_samples(self.state.source.available_samples()) as usize,
+            round_up,
+        ) as u32;
         if let Some((_, start, end)) = self.state.snapshot() {
             self.state.configure(start, end, position);
         }
@@ -202,7 +223,7 @@ fn device_window(
     first: u32,
     count: usize,
 ) -> Result<Option<Vec<f32>>, String> {
-    let total = state.source.plan.samples;
+    let total = state.source.final_samples().unwrap_or(usize::MAX);
     let first = first as usize;
     if state.rate == SAMPLE_RATE {
         return state.source.mix_window(first, (first + count).min(total));
@@ -237,7 +258,18 @@ fn feed(state: Arc<State>) {
             state.source.wait();
             continue;
         }
-        let count = state.ring.free().min(QUANTUM).min((end - next) as usize);
+        let mut count = state.ring.free().min(QUANTUM).min((end - next) as usize);
+        if let Some(total) = state.source.final_samples() {
+            count = count.min(state.device_samples(total).saturating_sub(next) as usize);
+        } else {
+            let known = state.source.available_samples();
+            let allowed = if state.rate == SAMPLE_RATE {
+                known as u32
+            } else {
+                state.device_samples(known.saturating_sub(33))
+            };
+            count = count.min(allowed.saturating_sub(next) as usize);
+        }
         if count == 0 {
             state.source.wait();
             continue;
@@ -308,7 +340,7 @@ impl Player {
             source.generation,
             self.load_id,
             SAMPLE_RATE,
-            source.plan.samples,
+            source.final_samples().unwrap_or(0),
         );
         let started = Instant::now();
         let host = cpal::default_host();
@@ -330,7 +362,7 @@ impl Player {
         if config.channels == 0 {
             return Err("Audio device has no output channels".into());
         }
-        self.len = ((source.plan.samples as u64 * u64::from(self.rate)
+        self.len = ((source.available_samples() as u64 * u64::from(self.rate)
             + u64::from(SAMPLE_RATE) / 2)
             / u64::from(SAMPLE_RATE)) as usize;
         if self.len == 0 || self.len > u32::MAX as usize {
@@ -341,15 +373,23 @@ impl Player {
         timing.report.channels = config.channels;
         timing.report.sample_format = format!("{format:?}");
         timing.report.resampled = self.rate != SAMPLE_RATE;
-        timing.report.device_samples = self.len;
+        timing.report.device_samples = if source.final_samples().is_some() {
+            self.len
+        } else {
+            0
+        };
         let position = (start.max(0.0) * f64::from(self.rate)).min(self.len as f64) as u32;
+        let full_end = source.final_samples().map_or(u32::MAX, |n| {
+            ((n as u64 * u64::from(self.rate) + u64::from(SAMPLE_RATE) / 2)
+                / u64::from(SAMPLE_RATE)) as u32
+        });
         let state = Arc::new(State {
             source,
             ring: Ring::new(),
             rate: self.rate,
-            len: self.len as u32,
+            len: full_end,
             cursor: AtomicU64::new((1u64 << 32) | u64::from(position)),
-            range: AtomicU64::new((self.len as u64) << 32),
+            range: AtomicU64::new(u64::from(full_end) << 32),
             sequence: AtomicU64::new(0),
             playing: Arc::clone(&self.playing),
             stopped: AtomicBool::new(false),

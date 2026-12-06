@@ -1,6 +1,11 @@
 mod context;
+mod lts;
+mod measurement;
+mod spelling;
 
-use super::{Syllable, Words, numbers, phone, punctuation, silence};
+pub(super) use spelling::continues_word;
+
+use super::{Syllable, Word, Words, numbers, phone, punctuation, silence};
 use crate::phonemes::NONE;
 use std::{collections::HashMap, sync::OnceLock};
 
@@ -43,6 +48,59 @@ pub(super) fn initialism_len(text: &str) -> Option<usize> {
             ascii_form(ch).is_ascii_alphanumeric() || matches!(ch, '\'' | '’')
         }))
     .then_some(end)
+}
+
+pub(super) fn embedded_word(text: &str, start: usize) -> Option<(usize, Vec<Syllable>)> {
+    let rest = &text[start..];
+    if let Some(end) = initialism_len(rest) {
+        return words(&rest[..end])
+            .into_iter()
+            .next()
+            .map(|(_, syllables)| (end, syllables));
+    }
+    let (first, mut spelling) = spelling::token(rest)?;
+    let mut end = first;
+    while let Some(separator) = rest[end..]
+        .chars()
+        .next()
+        .filter(|c| matches!(ascii_form(*c), '-' | '‐' | '‑'))
+    {
+        let next = end + separator.len_utf8();
+        let Some((len, part)) = spelling::token(&rest[next..]) else {
+            break;
+        };
+        spelling.push('-');
+        spelling.push_str(&part);
+        end = next + len;
+    }
+    let mut syllables = Vec::new();
+    if first == end {
+        append_spelling(&mut syllables, &spelling, text, start, start + end, true);
+    } else if let Some(phones) = lexicon().get(spelling.as_str()) {
+        append_phones(&mut syllables, phones);
+    } else {
+        for (_, mut part) in semantic_words(&rest[..end]) {
+            syllables.append(&mut part);
+        }
+    }
+    (!syllables.is_empty()).then_some((end, syllables))
+}
+
+fn append_spelling(
+    syllables: &mut Vec<Syllable>,
+    word: &str,
+    text: &str,
+    start: usize,
+    end: usize,
+    semantic: bool,
+) {
+    if semantic && word == "a" && context::named_a(text, start, end) {
+        append_phones(syllables, "EY1");
+    } else if let Some(reading) = context::pronunciation(word, &text[..start], &text[end..]) {
+        append_phones(syllables, reading);
+    } else {
+        append_phones(syllables, &spelling::from_text(word, &text[start..end]));
+    }
 }
 
 pub(super) fn honorific(text: &str) -> Option<(usize, &'static str)> {
@@ -89,51 +147,46 @@ pub(super) fn honorific(text: &str) -> Option<(usize, &'static str)> {
 }
 
 pub(super) fn words(text: &str) -> Words {
+    scan(text, false)
+}
+
+pub(super) fn semantic_words(text: &str) -> Words {
+    scan(text, true)
+}
+
+fn scan(text: &str, semantic: bool) -> Words {
     let mut words = Vec::new();
     let mut chars = text.char_indices().peekable();
     while let Some((start, ch)) = chars.next() {
         let mut end = start + ch.len_utf8();
         let ch = ascii_form(ch);
         let mut syllables = Vec::new();
+        let mut unit = None;
         if let Some((len, spelling)) = honorific(&text[start..]) {
             end = start + len;
-            while chars.peek().is_some_and(|(index, _)| *index < end) {
-                chars.next();
-            }
             append_word(&mut syllables, spelling);
         } else if let Some(len) = initialism_len(&text[start..]) {
             end = start + len;
-            while chars.peek().is_some_and(|(index, _)| *index < end) {
-                chars.next();
-            }
             let spelling: String = text[start..end]
                 .chars()
                 .map(|ch| ascii_form(ch).to_ascii_lowercase())
                 .collect();
-            append_word(&mut syllables, &spelling);
-        } else if ch.is_ascii_alphabetic() {
-            let mut spelling = String::from(ch.to_ascii_lowercase());
-            while let Some(&(index, raw)) = chars.peek() {
-                let next = match ascii_form(raw) {
-                    '\'' | '’' => '\'',
-                    letter if letter.is_ascii_alphabetic() => letter.to_ascii_lowercase(),
-                    _ => break,
-                };
-                spelling.push(next);
-                end = index + raw.len_utf8();
-                chars.next();
-            }
-            let word = spelling.trim_matches('\'');
-            if let Some(reading) = context::pronunciation(word, &text[..start], &text[end..]) {
-                append_phones(&mut syllables, reading);
+            if spelling == "e.g." {
+                append_phones(&mut syllables, "IY2 JH IY1");
+            } else if let Some(phones) = lexicon().get(spelling.as_str()) {
+                append_phones(&mut syllables, phones);
             } else {
-                append_word(&mut syllables, word);
+                append_phones(&mut syllables, &spelling::letters(&spelling));
             }
+        } else if let Some((length, spelling)) = spelling::token(&text[start..]) {
+            end = start + length;
+            append_spelling(&mut syllables, &spelling, text, start, end, semantic);
         } else if let Some(currency_end) = currency(text, start, &mut syllables) {
             end = currency_end;
-            while chars.peek().is_some_and(|(index, _)| *index < end) {
-                chars.next();
-            }
+        } else if semantic && let Some((fraction, measurement)) = written_fraction(text, start) {
+            end = start + fraction.end;
+            append_fraction(&mut syllables, &fraction);
+            unit = measurement;
         } else if let Some(numeral) = numbers::scan(text, start) {
             end = start + numeral.end;
             if let Some(sign) = numeral.sign {
@@ -166,17 +219,94 @@ pub(super) fn words(text: &str) -> Words {
             if numeral.percent {
                 append_word(&mut syllables, "percent");
             }
-            while chars.peek().is_some_and(|(index, _)| *index < end) {
-                chars.next();
+            if semantic
+                && !numeral.percent
+                && end == start + numeral.end
+                && !text[..start].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_')
+            {
+                unit = measurement::after(text, end, &numeral);
             }
         } else if punctuation(ch) {
             syllables.push(silence("pau"));
         }
+        let consumed = unit.as_ref().map_or(end, |(range, _)| range.end);
+        while chars.next_if(|(index, _)| *index < consumed).is_some() {}
         if !syllables.is_empty() {
             words.push((start..end, syllables));
         }
+        if let Some(unit) = unit {
+            words.push(unit);
+        }
+    }
+    let mut next_vowel = None;
+    for (range, syllables) in words.iter_mut().rev() {
+        let source = &text[range.clone()];
+        if let Some(vowel) = next_vowel
+            && let Some(phones) = context::weak_form(source, vowel)
+        {
+            syllables.clear();
+            append_phones(syllables, phones);
+        }
+        let first = &syllables[0].phones[0];
+        next_vowel = (first.symbol != "pau").then_some(first.nucleus);
     }
     words
+}
+
+fn written_fraction(text: &str, start: usize) -> Option<(numbers::Fraction, Option<Word>)> {
+    let fraction = numbers::fraction(text, start)?;
+    let end = start + fraction.end;
+    let unit = measurement::after_fraction(text, end, &fraction);
+    (numbers::numeric_end(&text[end..])
+        || unit.as_ref().is_some_and(|(range, _)| range.start == end))
+    .then_some((fraction, unit))
+}
+
+fn fraction_cardinal(value: &str, out: &mut Vec<Syllable>) {
+    if let Ok(v) = value.parse::<u64>()
+        && v < 1_000_000_000_000
+    {
+        number(v, false, out);
+    } else {
+        for digit in value.bytes() {
+            append_word(out, SMALL[usize::from(digit - b'0')]);
+        }
+    }
+}
+
+fn append_fraction(out: &mut Vec<Syllable>, fraction: &numbers::Fraction) {
+    if let Some(sign) = fraction.sign {
+        append_sign(out, sign);
+    }
+    if let Some(whole) = &fraction.whole {
+        fraction_cardinal(whole, out);
+        append_word(out, "and");
+    }
+    fraction_cardinal(&fraction.numerator, out);
+    let forms = match fraction.denominator.as_str() {
+        "2" => ("half", "halves"),
+        "3" => ("third", "thirds"),
+        "4" => ("quarter", "quarters"),
+        "5" => ("fifth", "fifths"),
+        "6" => ("sixth", "sixths"),
+        "7" => ("seventh", "sevenths"),
+        "8" => ("eighth", "eighths"),
+        "9" => ("ninth", "ninths"),
+        "10" => ("tenth", "tenths"),
+        _ => {
+            append_word(out, "over");
+            fraction_cardinal(&fraction.denominator, out);
+            return;
+        }
+    };
+    append_word(
+        out,
+        if fraction.numerator == "1" {
+            forms.0
+        } else {
+            forms.1
+        },
+    );
 }
 
 fn currency(text: &str, start: usize, out: &mut Vec<Syllable>) -> Option<usize> {
@@ -241,25 +371,12 @@ fn append_sign(out: &mut Vec<Syllable>, sign: numbers::Sign) {
 }
 
 fn append_word(out: &mut Vec<Syllable>, spelling: &str) {
-    let pronunciation = match spelling {
-        "e.g." => Some("IY2 JH IY1"),
-        _ => lexicon().get(spelling).copied(),
-    };
-    if let Some(phones) = pronunciation {
+    if let Some(phones) =
+        context::weak_form(spelling, false).or_else(|| lexicon().get(spelling).copied())
+    {
         append_phones(out, phones);
     } else {
-        let letters = spelling
-            .bytes()
-            .filter(u8::is_ascii_lowercase)
-            .filter_map(|ch| {
-                let letter = [ch];
-                lexicon()
-                    .get(std::str::from_utf8(&letter).unwrap())
-                    .copied()
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        append_phones(out, &letters);
+        append_phones(out, &lts::pronunciation(spelling));
     }
 }
 
@@ -288,8 +405,8 @@ pub(super) fn edit_reading(text: &str) -> Option<Vec<Syllable>> {
         "uw",
     ];
     const CONSONANTS: &[&str] = &[
-        "b", "ch", "d", "dh", "f", "g", "hh", "j", "jh", "k", "l", "m", "n", "ng", "p", "r", "s",
-        "sh", "t", "th", "v", "w", "y", "z", "zh",
+        "b", "ch", "d", "dh", "dr", "dx", "f", "g", "hh", "jh", "k", "l", "m", "n", "ng", "p", "q",
+        "r", "s", "sh", "t", "th", "tr", "v", "w", "y", "z", "zh",
     ];
     let text = text.to_ascii_lowercase();
     let mut has_vowel = false;
@@ -317,6 +434,10 @@ fn append_phones(out: &mut Vec<Syllable>, pronunciation: &str) {
     for phoneme in pronunciation.split_ascii_whitespace() {
         let symbol = phoneme.to_ascii_lowercase();
         if let Some(stress @ b'0'..=b'2') = symbol.bytes().last() {
+            if out.len() > first {
+                let end = onset.len() - onset_len(&onset);
+                out.last_mut().unwrap().phones.extend(onset.drain(..end));
+            }
             let vowel = &symbol[..symbol.len() - 1];
             let vowel = if vowel == "ah" && stress == b'0' {
                 "ax"
@@ -343,6 +464,31 @@ fn append_phones(out: &mut Vec<Syllable>, pronunciation: &str) {
                 phones: onset,
             });
         }
+    }
+}
+
+fn onset_len(cluster: &[crate::phonemes::Phone]) -> usize {
+    let mut tail = [""; 3];
+    for (item, phone) in tail.iter_mut().zip(cluster.iter().rev()) {
+        *item = phone.symbol.as_str();
+    }
+    match &tail[..cluster.len().min(3)] {
+        ["r" | "l" | "y", "p", "s"] | ["r", "t", "s"] | ["r" | "l" | "w" | "y", "k", "s"] => 3,
+        [
+            "r",
+            "p" | "b" | "t" | "d" | "k" | "g" | "f" | "th" | "sh",
+            ..,
+        ]
+        | ["l", "p" | "b" | "k" | "g" | "f" | "s", ..]
+        | ["w", "t" | "d" | "k" | "g" | "s" | "th", ..]
+        | ["p" | "t" | "k" | "m" | "n" | "f", "s", ..]
+        | [
+            "y",
+            "b" | "d" | "f" | "g" | "hh" | "k" | "m" | "n" | "p" | "t" | "v",
+            ..,
+        ] => 2,
+        [] | ["ng", ..] => 0,
+        _ => 1,
     }
 }
 

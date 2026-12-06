@@ -16,6 +16,8 @@ pub(super) struct Resolved {
     pub(super) network_root: PathBuf,
     pub(super) components_root: PathBuf,
     pub(super) entrance_root: PathBuf,
+    pub(super) neural_root: PathBuf,
+    pub(super) artwork_root: PathBuf,
     pub(super) dependencies: Vec<(PathBuf, Vec<u8>)>,
     pub(super) derived: bool,
 }
@@ -27,7 +29,12 @@ impl Record {
             .as_object()
             .ok_or("Voice description must be an object")?
             .clone();
-        if fields.get("format").and_then(Value::as_u64) != Some(1) {
+        let compact = fields.contains_key("rnni")
+            && !fields.contains_key("entrance")
+            && !fields.contains_key("base");
+        if fields.get("format").and_then(Value::as_u64) != Some(1)
+            && !(compact && !fields.contains_key("format"))
+        {
             return Err("Voice description requires format 1".into());
         }
         let name = fields
@@ -115,6 +122,8 @@ impl<'a> Resolver<'a> {
                 network_root: record.root.clone(),
                 components_root: record.root.clone(),
                 entrance_root: record.root.clone(),
+                neural_root: record.root.clone(),
+                artwork_root: record.root.clone(),
                 dependencies: Vec::new(),
                 derived: false,
             }
@@ -128,6 +137,8 @@ impl<'a> Resolver<'a> {
                 "network" => resolved.network_root = record.root.clone(),
                 "components" => resolved.components_root = record.root.clone(),
                 "entrance" => resolved.entrance_root = record.root.clone(),
+                "rnni" => resolved.neural_root = record.root.clone(),
+                "artwork" => resolved.artwork_root = record.root.clone(),
                 _ => {}
             }
         }

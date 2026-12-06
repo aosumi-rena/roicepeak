@@ -7,6 +7,7 @@ mod playback_work;
 mod preparation;
 mod profiling;
 mod progress;
+mod serial;
 mod streaming;
 mod unit;
 mod worker;
@@ -80,6 +81,7 @@ pub struct PreparedSentence {
     model_stamp: Vec<cache::Stamp>,
     dictionary_stamp: Vec<cache::Stamp>,
 }
+#[derive(Clone)]
 pub struct RenderedBlock {
     pub id: u64,
     pub start: f64,
@@ -88,13 +90,14 @@ pub struct RenderedBlock {
     pub sentences: Vec<crate::app::document::SentenceState>,
     pub timing: Vec<SentenceTiming>,
 }
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct PhoneTiming {
     pub reference: [usize; 5],
     pub symbol: String,
     pub start: f64,
     pub duration: f64,
 }
+#[derive(Clone, PartialEq)]
 pub struct SentenceTiming {
     pub sentence: crate::app::sentences::SentenceRef,
     pub start: f64,
@@ -114,7 +117,7 @@ impl JobKind {
             Self::Playback => "playback",
         }
     }
-    fn current(self, shared: &Shared) -> &AtomicU64 {
+    fn current(self, shared: &Shared) -> &Arc<AtomicU64> {
         match self {
             Self::Render => &shared.generation,
             Self::Prepare => &shared.prepare_generation,
@@ -128,6 +131,17 @@ impl JobKind {
             Self::Playback => &shared.playback_busy,
         }
     }
+
+    fn capture<T>(
+        self,
+        shared: &Shared,
+        generation: u64,
+        run: impl FnOnce() -> T,
+    ) -> (T, Vec<roicepeak::graph::profiling::OperatorTiming>) {
+        roicepeak::graph::with_cancellation(Arc::clone(self.current(shared)), generation, || {
+            roicepeak::graph::profiling::capture(run)
+        })
+    }
 }
 struct Job {
     generation: u64,
@@ -140,13 +154,15 @@ struct Job {
     prepared_playback: Option<Arc<PreparedProject>>,
     awaiting_preparation: Option<u64>,
     progress: Option<progress::Reporter>,
+    serial: Option<Arc<serial::Serial>>,
+    early_playback: Option<Arc<Playback>>,
 }
 #[derive(Default)]
 struct Pending {
     render: Option<Job>,
     prepare: Option<Job>,
     playback: Option<Job>,
-    active_preparation: Option<(u64, Arc<Request>)>,
+    active_preparation: Option<(u64, Arc<Request>, Option<Arc<serial::Serial>>)>,
 }
 impl Pending {
     fn take(&mut self) -> Option<Job> {
@@ -159,7 +175,8 @@ impl Pending {
     fn take_for_work(&mut self) -> Option<Job> {
         let job = self.take()?;
         if job.kind == JobKind::Prepare {
-            self.active_preparation = Some((job.generation, Arc::clone(&job.request)));
+            self.active_preparation =
+                Some((job.generation, Arc::clone(&job.request), job.serial.clone()));
         }
         Some(job)
     }
@@ -168,9 +185,9 @@ impl Pending {
 struct Shared {
     closed: AtomicBool,
     sequence: AtomicU64,
-    generation: AtomicU64,
-    prepare_generation: AtomicU64,
-    playback_generation: AtomicU64,
+    generation: Arc<AtomicU64>,
+    prepare_generation: Arc<AtomicU64>,
+    playback_generation: Arc<AtomicU64>,
     busy: AtomicU64,
     preparing: AtomicU64,
     playback_busy: AtomicU64,

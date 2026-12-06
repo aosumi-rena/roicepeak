@@ -18,13 +18,29 @@ pub struct PreparedQuery {
     pub(super) language: Tensor,
     pub(super) prosody: Tensor,
     pub(super) style: Style,
+    pub(super) contour: Option<crate::rnni::IntonationPlan>,
+    pub(super) envelope: Option<super::envelope::Query>,
+    pub(super) semantic: Option<super::semantic::Query>,
     pub(super) raw_query_durations: Vec<f32>,
     pub(super) prediction_mask: Option<Vec<bool>>,
-    source_prediction: Option<Vec<Vec<bool>>>,
-    source_accent_codes: Option<Vec<u32>>,
+    pub(super) source_prediction: Option<Vec<Vec<bool>>>,
+    pub(super) source_accent_codes: Option<Vec<u32>>,
     pub(super) timings: Option<RenderTimings>,
 }
 impl PreparedQuery {
+    pub fn has_prepared_waveform(&self, controls: &super::Controls) -> bool {
+        self.semantic.as_ref().is_some_and(|query| {
+            let values = &controls.values;
+            values.cols() == 3
+                && values.rows() == query.counts.len() + 2
+                && query
+                    .counts
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &count)| values.row(i + 1)[2] == count as f32)
+        })
+    }
+
     pub fn encoded(&self) -> &Encoded {
         &self.encoded
     }
@@ -57,6 +73,11 @@ impl PreparedQuery {
             self.language.estimated_bytes(),
             self.prosody.estimated_bytes(),
             self.style.estimated_bytes(),
+            self.envelope.as_ref().map_or(0, |q| q.estimated_bytes()),
+            self.semantic.as_ref().map_or(0, |q| q.estimated_bytes()),
+            self.contour
+                .as_ref()
+                .map_or(0, |plan| crate::memory::values(&plan.sites)),
             m::optional(&self.prediction_mask, m::values),
             m::optional(&self.source_accent_codes, m::values),
             m::optional(&self.source_prediction, |rows| m::nested(rows, m::values)),
@@ -68,7 +89,9 @@ impl PreparedQuery {
                 "prepared query belongs to different compiled models",
             ));
         }
-        if self.source_prediction != edits.predict || self.source_accent_codes != edits.accent_codes
+        if self.source_prediction != edits.predict
+            || self.source_accent_codes != edits.accent_codes
+            || self.semantic.as_ref().is_some_and(|q| !q.matches(edits))
         {
             return Err(invalid("prepared query prediction/accent inputs changed"));
         }
@@ -143,7 +166,7 @@ impl Synthesizer {
     }
 
     pub fn seek_preroll_samples(&self) -> Option<usize> {
-        let frames = match self.models.acoustic.as_ref() {
+        let frames = match self.native().ok()?.acoustic.as_ref() {
             super::Acoustic::Legacy(model) if model.frame_period == 0.005 => 320,
             super::Acoustic::Modern(pitch, decoder)
                 if decoder.frame_period == 0.005
@@ -165,27 +188,28 @@ impl Synthesizer {
         target_sample: usize,
         emit: &mut dyn FnMut(usize, &[f32]) -> Result<()>,
     ) -> Result<(usize, Render)> {
-        let mut first_frame = if target_sample == 0 {
-            0
-        } else {
-            self.seek_preroll_samples().map_or(0, |preroll| {
-                target_sample.saturating_sub(preroll) / crate::vocoder::HOP
-            })
-        };
+        let mut first_frame =
+            if target_sample == 0 || prepared.envelope.is_some() || prepared.semantic.is_some() {
+                0
+            } else {
+                self.seek_preroll_samples().map_or(0, |preroll| {
+                    target_sample.saturating_sub(preroll) / crate::vocoder::HOP
+                })
+            };
         let scalars = self.validate_parameters(params, edits)?;
         if first_frame != 0
-            && self.models.encoder.mandarin_without_tones().is_some()
-            && prepared
-                .encoded
-                .codes
-                .iter()
-                .any(|&code| matches!(code, 0x3001..=0x3004))
+            && (prepared.contour.is_some()
+                || (self.native()?.encoder.mandarin_without_tones().is_some()
+                    && super::mandarin::has_tones(&prepared.prosody)))
         {
             prepared.validate(self, edits)?;
             let controls = self.prepared_controls_impl(prepared, params, edits)?;
-            first_frame = self
-                .mandarin_pitch(prepared, &controls.values, first_frame)
-                .seek_start();
+            first_frame = if let Some(plan) = &prepared.contour {
+                super::contour::Contours::new(plan, &controls.values, first_frame)?.seek_start()
+            } else {
+                self.mandarin_pitch(prepared, &controls.values, first_frame)
+                    .seek_start()
+            };
         }
         let first_sample = first_frame * crate::vocoder::HOP;
         let mut cursor = first_sample;
@@ -221,9 +245,16 @@ impl Synthesizer {
         params: &Parameters,
         edits: &Edits,
     ) -> Result<super::Controls> {
-        let period = match self.models.acoustic.as_ref() {
-            super::Acoustic::Legacy(model) => model.frame_period,
-            super::Acoustic::Modern(_, model) => model.frame_period,
+        if let Some(query) = &prepared.semantic {
+            return query.controls(prepared, params, edits);
+        }
+        let period = if prepared.envelope.is_some() {
+            0.005
+        } else {
+            match self.native()?.acoustic.as_ref() {
+                super::Acoustic::Legacy(model) => model.frame_period,
+                super::Acoustic::Modern(_, model) => model.frame_period,
+            }
         };
         super::prepare_controls(
             &prepared.encoded,
@@ -233,6 +264,7 @@ impl Synthesizer {
             period,
             params,
             edits,
+            None,
         )
     }
     pub(super) fn validate_tokens(tokens: &[Token]) -> Result<()> {
@@ -251,6 +283,65 @@ impl Synthesizer {
     ) -> Result<PreparedQuery> {
         Self::validate_tokens(tokens)?;
         let started = collect_timings.then(Instant::now);
+        if edits.predict.as_ref().is_some_and(|mask| {
+            mask.len() != tokens.len()
+                || mask
+                    .iter()
+                    .zip(tokens)
+                    .any(|(row, token)| row.len() != token.syllables.len())
+        }) {
+            return Err(invalid("token/syllable prediction mask dimensions"));
+        }
+        if matches!(
+            &self.provider,
+            super::Provider::Standalone(_) | super::Provider::Semantic(..)
+        ) && self.emotions().len() == 1
+            && weights != [1.0]
+        {
+            return Err(invalid(
+                "Standalone RNNI voice supports only the normal style",
+            ));
+        }
+        let style = self.stylebook().mix(weights)?;
+        if let super::Provider::Semantic(voice, languages) = &self.provider {
+            let language = super::semantic::language(tokens, edits.semantic_language, languages)?;
+            return self.prepare_semantic(voice, language, tokens, style, edits, budget, started);
+        }
+        let spoken = crate::rnni::speech_language(tokens);
+        if let super::Provider::Standalone(languages) = &self.provider
+            && !languages
+                .iter()
+                .any(|language| crate::rnni::language_key(language.token_id()) == spoken)
+        {
+            return Err(invalid(
+                "Spoken language is unavailable for this standalone RNNI voice",
+            ));
+        }
+        if let Some(voice) = &self.neural
+            && let (Some(duration), Some(acoustic)) = (&voice.duration, &voice.acoustic)
+            && let Some(language @ ("en" | "zh" | "yue")) = spoken
+            && duration.supports(language, &voice.speaker)
+            && acoustic.supports(language, &voice.speaker)
+            && self
+                .stylebook
+                .emotions
+                .iter()
+                .zip(weights)
+                .all(|(name, weight)| *weight == 0.0 || name == "normal")
+        {
+            return self.prepare_envelope_query(
+                tokens,
+                language,
+                &voice.speaker,
+                duration,
+                acoustic,
+                style,
+                edits,
+                budget,
+                started,
+            );
+        }
+        let models = self.native()?;
         let mut checkpoint = started;
         let mut stage_elapsed = || {
             checkpoint.as_mut().map_or(Duration::ZERO, |previous| {
@@ -260,32 +351,20 @@ impl Synthesizer {
                 elapsed
             })
         };
-        let x = self.models.encoder.encode(tokens)?;
+        let x = models.encoder.encode(tokens)?;
         if x.linguistic.rows() < 2 {
             return Err(invalid("render needs boundary phonemes"));
         }
         let encoding_elapsed = stage_elapsed();
-        let lm = self.models.lm.run_tokens(tokens, budget)?;
+        let lm = models.lm.run_tokens(tokens, budget)?;
         let language_elapsed = stage_elapsed();
         let words: Vec<_> = x.references.iter().map(|r| r[0]).collect();
-        let predict = edits
-            .predict
-            .as_ref()
-            .map(|mask| {
-                if mask.len() != tokens.len()
-                    || mask
-                        .iter()
-                        .zip(tokens)
-                        .any(|(row, token)| row.len() != token.syllables.len())
-                {
-                    return Err(invalid("token/syllable prediction mask dimensions"));
-                }
-                Ok(x.references
-                    .iter()
-                    .map(|r| tokens[r[0]].language == 1 && mask[r[0]][r[1]])
-                    .collect::<Vec<_>>())
-            })
-            .transpose()?;
+        let predict = edits.predict.as_ref().map(|mask| {
+            x.references
+                .iter()
+                .map(|r| tokens[r[0]].language == 1 && mask[r[0]][r[1]])
+                .collect::<Vec<_>>()
+        });
         let default_mask =
             (predict.is_none() && tokens.iter().any(|t| matches!(t.language, 2..=4))).then(|| {
                 x.references
@@ -293,9 +372,8 @@ impl Synthesizer {
                     .map(|r| tokens[r[0]].language == 1)
                     .collect::<Vec<_>>()
             });
-        let style = self.stylebook.mix(weights)?;
         let (prosody_style, _) = self.style_inputs(&style.embedding)?;
-        let predicted = self.models.prosody.run_with_prediction(
+        let mut predicted = models.prosody.run_with_prediction(
             &x.linguistic,
             &lm,
             &words,
@@ -309,18 +387,53 @@ impl Synthesizer {
             prosody_style,
             budget,
         )?;
-        let period = match self.models.acoustic.as_ref() {
+        let period = match models.acoustic.as_ref() {
             super::Acoustic::Legacy(model) => model.frame_period,
             super::Acoustic::Modern(_, model) => model.frame_period,
         };
-        let mut raw_query_durations = super::duration::raw(&x, &predicted, &style, period)?;
-        if let Some(language) = self.models.encoder.mandarin_without_tones() {
-            super::mandarin::shorten_neutral(&x, language, period, &mut raw_query_durations);
+        let native_extensions = self
+            .neural
+            .as_ref()
+            .filter(|voice| voice.acoustic.is_none());
+        let learned = if let Some(voice) = native_extensions
+            && let Some(model) = &voice.duration
+        {
+            model.predict(
+                tokens,
+                &voice.speaker,
+                edits.accent_codes.as_deref(),
+                budget,
+            )?
+        } else {
+            None
+        };
+        if let Some(frames) = &learned {
+            if frames.len() != x.symbols.len() {
+                return Err(invalid("Duration sequence differs from acoustic phones"));
+            }
+            for (i, &duration) in frames.iter().enumerate() {
+                if !matches!(x.symbols[i].as_str(), "sil" | "pau") {
+                    predicted.row_mut(i)[2] = duration * 0.005 / period;
+                }
+            }
         }
-        if tokens
-            .iter()
-            .any(|token| token.language == 3 && token.syllables.len() > 1)
-            && self.models.encoder.english_without_stress().is_some()
+        let mut raw_query_durations = super::duration::raw(&x, &predicted, &style, period)?;
+        if learned.is_none()
+            && let Some(language) = models.encoder.mandarin_without_tones()
+        {
+            super::mandarin::shorten_neutral(
+                &x,
+                &predicted,
+                language,
+                period,
+                &mut raw_query_durations,
+            );
+        }
+        if learned.is_none()
+            && tokens
+                .iter()
+                .any(|token| token.language == 3 && token.syllables.len() > 1)
+            && models.encoder.english_without_stress().is_some()
         {
             super::duration::apply_english_stress(
                 &x,
@@ -343,7 +456,24 @@ impl Synthesizer {
             encoded: x,
             language: lm,
             prosody: predicted,
+            contour: if let Some(voice) = native_extensions
+                && let Some(model) = &voice.intonation
+                && tokens.iter().any(|t| matches!(t.language, 2..=4))
+            {
+                model
+                    .predict(
+                        tokens,
+                        &voice.speaker,
+                        edits.accent_codes.as_deref(),
+                        budget,
+                    )?
+                    .filter(|plan| plan.strength > 0.0 && !plan.sites.is_empty())
+            } else {
+                None
+            },
             style,
+            envelope: None,
+            semantic: None,
             raw_query_durations,
             prediction_mask: predict,
             source_prediction: edits.predict.clone(),

@@ -14,15 +14,18 @@ const CODE_NAMES: [&str; CODES.len()] = [
     "_", "L", "H", "man1", "man2", "man3", "man4", "man5", "en0", "en1", "en2", "v001", "v002",
     "s01", "v004", "s02", "v005",
 ];
+#[derive(Clone)]
 pub struct Phone {
     pub symbol: String,
     pub nucleus: bool,
 }
+#[derive(Clone)]
 pub struct Syllable {
     pub reading: String,
     pub code: u32,
     pub phones: Vec<Phone>,
 }
+#[derive(Clone)]
 pub struct Token {
     pub text: String,
     pub language: u32,
@@ -308,22 +311,39 @@ impl PhonemeEncoder {
         encoded: &Encoded,
         edited: Option<&[u32]>,
     ) -> Result<Option<Tensor>> {
-        let mut features = self.mandarin_english_acoustic_features(encoded);
-        if let (Some(codes), Some(tones)) = (edited, &self.format.cantonese) {
+        let codes = edited.unwrap_or(&encoded.codes);
+        if codes.len() != encoded.codes.len() {
+            return Err(invalid("Accent count differs from acoustic phones"));
+        }
+        let mut features = None;
+        if !self.legacy && edited.is_some() {
             for (index, (&before, &after)) in encoded.codes.iter().zip(codes).enumerate() {
-                if before != after && encoded.linguistic.row(index)[1] == tones.language as f32 {
+                if before == after
+                    || encoded.linguistic.row(index)[1] == self.format.japanese as f32
+                {
+                    continue;
+                }
+                let previous = self.format.slot(before)?;
+                let current = self.format.slot(after)?;
+                if previous != current {
                     let row = features
                         .get_or_insert_with(|| encoded.linguistic.clone())
                         .row_mut(index);
-                    row[2 + self.format.slot(before)?] = 0.0;
-                    row[2 + self.format.slot(after)?] = 1.0;
+                    row[2 + previous] = 0.0;
+                    row[2 + current] = 1.0;
                 }
             }
         }
+        let _ = self.apply_mandarin_english_accents(encoded, codes, &mut features);
         Ok(features)
     }
 
-    fn mandarin_english_acoustic_features(&self, encoded: &Encoded) -> Option<Tensor> {
+    fn apply_mandarin_english_accents(
+        &self,
+        encoded: &Encoded,
+        codes: &[u32],
+        features: &mut Option<Tensor>,
+    ) -> Option<()> {
         let mandarin = self.mandarin_without_tones().map(|index| index as f32);
         let english = self.english_without_stress().map(|index| index as f32);
         let tags = self.categorical.iter().position(|column| *column == 0)?;
@@ -333,7 +353,6 @@ impl PhonemeEncoder {
         let high = self.tables[accent].get("H")?;
         let pos_column = 2 + self.offsets[tags];
         let accent_column = 2 + self.offsets[accent];
-        let mut features = None;
         for (index, symbol) in encoded.symbols.iter().enumerate() {
             let language = Some(encoded.linguistic.row(index)[1]);
             if (language != mandarin && language != english)
@@ -347,7 +366,7 @@ impl PhonemeEncoder {
             row[pos_column] = 0.0;
             row[pos_column + noun] = 1.0;
             if encoded.nucleus[index] {
-                let accent = match encoded.codes[index] {
+                let accent = match codes[index] {
                     0x3001 | 0x3002 | 0x3004 | 0x4001 | 0x4002 => high,
                     0x3000 | 0x3003 | 0x4000 => low,
                     _ => continue,
@@ -356,7 +375,7 @@ impl PhonemeEncoder {
                 row[accent_column + accent] = 1.0;
             }
         }
-        features
+        Some(())
     }
 
     pub fn encode(&self, tokens: &[Token]) -> Result<Encoded> {

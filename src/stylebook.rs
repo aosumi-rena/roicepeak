@@ -38,6 +38,33 @@ pub struct Stylebook {
     embedding_channels: usize,
 }
 impl Stylebook {
+    pub(crate) fn references(normal: &[f32], expressions: BTreeMap<String, Vec<f32>>) -> Self {
+        if expressions.is_empty() {
+            return Self::neutral();
+        }
+        let (emotions, rows) = std::iter::once(("normal".to_owned(), normal.to_vec()))
+            .chain(expressions)
+            .unzip();
+        Self {
+            emotions,
+            rows,
+            base: vec![0.0; normal.len()],
+            offsets: Offsets::default(),
+            phonemes: Vec::new(),
+            embedding_channels: normal.len(),
+        }
+    }
+
+    pub(crate) fn neutral() -> Self {
+        Self {
+            emotions: vec!["normal".to_owned()],
+            base: Vec::new(),
+            rows: vec![Vec::new()],
+            offsets: Offsets::default(),
+            phonemes: Vec::new(),
+            embedding_channels: 0,
+        }
+    }
     pub fn estimated_bytes(&self) -> usize {
         use crate::memory as m;
         m::sum([

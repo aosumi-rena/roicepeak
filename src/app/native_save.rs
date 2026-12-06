@@ -96,6 +96,7 @@ impl EditorApp {
             let basis = save.basis.as_ref().unwrap();
             match self.save_worker.submit(
                 basis.source.clone(),
+                basis.config.clone(),
                 basis.dictionary_path.clone(),
                 basis.dictionary.clone(),
             ) {

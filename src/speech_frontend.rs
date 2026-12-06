@@ -1,7 +1,10 @@
 mod cantonese;
+mod clock;
 mod english;
 mod mandarin;
 mod numbers;
+
+pub(crate) use cantonese::{loan_words as cantonese_loan_words, lookup as cantonese_entry};
 
 use crate::{
     Result,
@@ -10,7 +13,7 @@ use crate::{
     japanese::{self, Analysis},
     phonemes::{NONE, Phone, Syllable, Token},
 };
-use std::ops::Range;
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -117,7 +120,15 @@ impl Language {
         }
     }
 
-    fn token_id(self) -> u32 {
+    pub fn english_loan_reading(self, text: &str) -> Option<Vec<Syllable>> {
+        if !matches!(self, Self::Mandarin | Self::Cantonese) {
+            return None;
+        }
+        let (end, syllables) = english::embedded_word(text, 0)?;
+        (end == text.len()).then_some(syllables)
+    }
+
+    pub fn token_id(self) -> u32 {
         match self {
             Self::Japanese => 1,
             Self::Mandarin => 2,
@@ -131,6 +142,31 @@ impl Language {
         text: &str,
         tagger: Option<(&Tagger, &UserDictionary)>,
     ) -> Result<Analysis> {
+        self.analyze_inner(text, tagger, false, None)
+    }
+
+    pub fn analyze_semantic(
+        self,
+        text: &str,
+        tagger: Option<(&Tagger, &UserDictionary)>,
+    ) -> Result<Analysis> {
+        self.analyze_inner(text, tagger, true, None)
+    }
+
+    pub(crate) fn mandarin_with_readings(
+        text: &str,
+        readings: &HashMap<usize, &str>,
+    ) -> Result<Analysis> {
+        Self::Mandarin.analyze_inner(text, None, true, Some(readings))
+    }
+
+    fn analyze_inner(
+        self,
+        text: &str,
+        tagger: Option<(&Tagger, &UserDictionary)>,
+        mixed_english: bool,
+        readings: Option<&HashMap<usize, &str>>,
+    ) -> Result<Analysis> {
         if self == Self::Japanese {
             let (tagger, user) = tagger.ok_or_else(|| invalid("Japanese dictionary required"))?;
             let exclusions = tagger.normalization_exclusions(text, Some(user))?;
@@ -143,10 +179,13 @@ impl Language {
         if text.len() > 65_536 {
             return Err(invalid("Sentence is too long"));
         }
+        let mut english_words = Vec::new();
+        let mark_english = mixed_english.then_some(&mut english_words);
         let words = match self {
+            Self::English if mixed_english => english::semantic_words(text),
             Self::English => english::words(text),
-            Self::Mandarin => mandarin::words(text),
-            Self::Cantonese => cantonese::words(text)?,
+            Self::Mandarin => mandarin::scan(text, mark_english, readings),
+            Self::Cantonese => cantonese::scan(text, mark_english)?,
             Self::Japanese => unreachable!(),
         };
         if words.len() > 4094 {
@@ -154,11 +193,16 @@ impl Language {
         }
         let mut tokens = vec![boundary(0x2000)];
         let mut input_ranges = vec![None];
-        for (range, syllables) in words {
+        let mut english_words = english_words.into_iter().peekable();
+        for (index, (range, syllables)) in words.into_iter().enumerate() {
             let punctuation = syllables[0].phones[0].symbol == "pau";
             tokens.push(Token {
                 text: text[range.clone()].to_owned(),
-                language: self.token_id(),
+                language: if english_words.next_if_eq(&index).is_some() {
+                    Self::English.token_id()
+                } else {
+                    self.token_id()
+                },
                 pos: if punctuation { 0x100b } else { 0x1017 },
                 syllables,
             });
@@ -166,6 +210,9 @@ impl Language {
         }
         tokens.push(boundary(0x2001));
         input_ranges.push(None);
+        if mixed_english && matches!(self, Self::Mandarin | Self::Cantonese) {
+            attach_english_punctuation(&mut tokens);
+        }
         let predict = tokens
             .iter()
             .map(|token| vec![false; token.syllables.len()])
@@ -180,7 +227,81 @@ impl Language {
     }
 }
 
-type Words = Vec<(Range<usize>, Vec<Syllable>)>;
+type Word = (Range<usize>, Vec<Syllable>);
+type Words = Vec<Word>;
+
+pub fn attach_english_punctuation(tokens: &mut [Token]) {
+    let ascii_mark = |token: &Token| {
+        matches!(token.text.as_str(), "." | "," | "!" | "?" | ":" | ";")
+            && token.syllables.len() == 1
+            && token.syllables[0].phones.len() == 1
+            && token.syllables[0].phones[0].symbol == "pau"
+    };
+    let english = Language::English.token_id();
+    let mut after_english = tokens
+        .iter()
+        .find(|token| !token.text.is_empty() && !ascii_mark(token))
+        .is_some_and(|token| token.language == english);
+    for token in tokens {
+        if token.text.is_empty() {
+            continue;
+        }
+        if ascii_mark(token) {
+            if after_english {
+                token.language = english;
+            }
+        } else {
+            after_english = token.language == english;
+        }
+    }
+}
+
+fn english_loan_words(text: &str) -> Option<Words> {
+    let mut words = Vec::new();
+    let mut start = 0;
+    while let Some(ch) = text[start..].chars().next() {
+        if ch.is_whitespace() {
+            start += ch.len_utf8();
+            continue;
+        }
+        let (length, syllables) = english::embedded_word(text, start)?;
+        let end = start + length;
+        words.push((start..end, syllables));
+        start = end;
+    }
+    (!words.is_empty()).then_some(words)
+}
+
+pub(crate) fn spoken_number(
+    language: Language,
+    text: &str,
+    ordinal: bool,
+    before_year: bool,
+) -> Option<String> {
+    if matches!(language, Language::Mandarin | Language::Cantonese)
+        && let Some((end, reading)) = numbers::date_or_fraction(text, 0)
+        && end == text.len()
+    {
+        return Some(reading);
+    }
+    if language == Language::Mandarin
+        && let Some((end, reading)) = clock::mandarin(text)
+        && end == text.len()
+    {
+        return Some(reading);
+    }
+    let number = numbers::scan(text, 0)?;
+    if number.end != text.len() {
+        return None;
+    }
+    let year = before_year
+        && !ordinal
+        && number.integer.len() == 4
+        && text.chars().count() == 4
+        && number.fraction.is_empty()
+        && !number.percent;
+    Some(numbers::chinese_text(&number, year))
+}
 
 fn boundary(pos: u32) -> Token {
     Token {
@@ -206,6 +327,24 @@ fn phone(symbol: &str, nucleus: bool) -> Phone {
     }
 }
 
+pub(crate) fn punctuation_form(ch: char) -> char {
+    match ch {
+        '︐' | '﹐' => ',',
+        '︑' | '﹑' | '､' => '、',
+        '︒' | '｡' => '。',
+        '﹒' => '.',
+        '︓' | '﹕' => ':',
+        '︔' | '﹔' => ';',
+        '︕' | '﹗' => '!',
+        '︖' | '﹖' => '?',
+        '︙' => '…',
+        '︱' | '﹘' => '—',
+        '︲' => '–',
+        '﹣' => '-',
+        _ => ch,
+    }
+}
+
 fn punctuation(ch: char) -> bool {
-    ",.!?;:…—，。！？、；：".contains(ch)
+    ",.!?;:…—，。！？、；：".contains(punctuation_form(ch))
 }

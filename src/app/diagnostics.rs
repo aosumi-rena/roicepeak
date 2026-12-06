@@ -256,7 +256,7 @@ fn run(command: &str, args: &[OsString]) -> Result<(), String> {
         "portrait":portrait.map(|image| {
             use sha2::{Digest, Sha256};
             json!({"bytes":image.bytes.len(),"pixel_size":image.pixel_size,
-                "default_region":image.default_region,
+                "default_region":image.default_region, "side_panel_region":image.side_panel_region,
                 "sha256":crate::app::hex::encode(&Sha256::digest(image.bytes.as_ref()))})
         })});
         serde_json::to_writer_pretty(std::io::stdout().lock(), &report)
@@ -269,10 +269,10 @@ fn run(command: &str, args: &[OsString]) -> Result<(), String> {
         let report = json!({
             "voices": catalog.voices.iter().map(|voice| json!({"key":voice.key,"name":voice.name,
                 "version":voice.version,"vendor":voice.vendor,"languages":voice.languages,
-                "collection_name":voice.collection_name,
+                "collection_name":voice.collection_name,"key_color":crate::app::hex::encode(&voice.color),
                 "can_commercial":voice.can_commercial,"main_emotion":voice.binding.main_emotion,
                 "avatar_bytes":voice.avatar.as_ref().map_or(0, Vec::len),
-                "portrait":voice.portrait_main.as_ref().map(|portrait| json!({"bytes":portrait.bytes.len(),"pixel_size":portrait.pixel_size,"default_region":portrait.default_region})),
+                "portrait":voice.portrait_main.as_ref().map(|portrait| json!({"bytes":portrait.bytes.len(),"pixel_size":portrait.pixel_size,"default_region":portrait.default_region,"side_panel_region":portrait.side_panel_region})),
                 "emotions":voice.binding.emotion_bindings.iter().map(|control| json!({"label":control.label,"key":control.key})).collect::<Vec<_>>()
             })).collect::<Vec<_>>(),
             "problems":catalog.problems,"dictionary":locations.dictionary,
@@ -314,7 +314,11 @@ fn run(command: &str, args: &[OsString]) -> Result<(), String> {
         let mut project = Project::default();
         project.blocks[0].narrator = crate::app::document::VoiceRef {
             identity: voice.collection_name.clone(),
-            language: "japanese".into(),
+            language: voice
+                .default_language
+                .ok_or("Narrator has no supported text frontend")?
+                .name()
+                .to_owned(),
             version: crate::app::document::VoiceVersion::Exact(voice.version),
         };
         project.blocks[0].set_text(text)?;

@@ -163,7 +163,7 @@ pub(super) fn cached(
             "Cached sentence exceeds the synthesis sample budget".into(),
         ));
     }
-    let words = state::reconcile(spec.saved_words, &base.neutral_words).map_err(Error)?;
+    let words = state::reconcile(spec.saved_words, &base.neutral_words, None).map_err(Error)?;
     if words != base.neutral_words || words.iter().any(WordState::manual) {
         return Ok(None);
     }
@@ -199,6 +199,55 @@ pub(super) fn cached(
     cache.baseline.push(base);
     Ok(Some(output))
 }
+fn automatic_readings(
+    raw: &[WordState],
+    current: &[WordState],
+    saved: &[WordState],
+    matched: &[Option<&WordState>],
+) -> Vec<Vec<bool>> {
+    let boundary = |w: &WordState| matches!(w.pos, 0x2000 | 0x2001);
+    let stored = saved.iter().filter(|w| !boundary(w)).count();
+    let aligned = stored == 0
+        || (matched.iter().flatten().count() == stored
+            && raw.iter().zip(matched).all(|(word, prior)| {
+                boundary(word)
+                    || prior.is_some()
+                    || Language::from_token_id(word.language) == Some(Language::English)
+            }));
+    let matches = |a: &state::MoraState, b: &state::MoraState| {
+        a.reading == b.reading
+            && a.code == b.code
+            && a.phones
+                .iter()
+                .map(|p| (&p.symbol, p.nucleus))
+                .eq(b.phones.iter().map(|p| (&p.symbol, p.nucleus)))
+    };
+    current
+        .iter()
+        .zip(raw)
+        .zip(matched)
+        .map(|((word, automatic), prior)| {
+            word.morae
+                .iter()
+                .enumerate()
+                .map(|(s, mora)| {
+                    aligned
+                        && !word.pronunciation_edited
+                        && !mora.accent_edited
+                        && automatic.morae.get(s).is_some_and(|m| matches(m, mora))
+                        && prior.is_none_or(|w| {
+                            !w.pronunciation_edited
+                                && w.morae.len() == word.morae.len()
+                                && w.morae
+                                    .get(s)
+                                    .is_some_and(|m| !m.accent_edited && matches(m, mora))
+                        })
+                })
+                .collect()
+        })
+        .collect()
+}
+
 pub(super) fn prepare(
     cache: &mut Cache,
     voice: &Arc<CachedVoice>,
@@ -208,28 +257,39 @@ pub(super) fn prepare(
     check: impl Fn() -> CoreResult<()>,
 ) -> CoreResult<Prepared> {
     check()?;
-    let raw = preparation::analyze(
+    let baseline_raw = preparation::analyze(
         cache,
         spec.original,
         spec.language,
+        voice,
         user,
         &spec.dictionary,
         spec.dictionary_stamp,
         profile,
     )?;
+    let preserved = if let Some(lexicon) = voice.manifest.synth.semantic_lexicon() {
+        state::with_saved_readings(lexicon, spec.language, spec.original, spec.saved_words)
+            .map_err(Error)?
+    } else {
+        None
+    };
+    let raw = preserved
+        .map(Arc::new)
+        .unwrap_or_else(|| Arc::clone(&baseline_raw));
     let raw_words = state::from_analysis(&raw).map_err(Error)?;
     let word_positions =
         crate::app::sentence_edit::WordPositions::from_analysis(spec.original, &raw)
             .map_err(Error)?;
+    let mixed = voice.binding.resources.semantic().then_some(spec.language);
     let authored_words: Cow<'_, [WordState]> = if let Some(pending) = spec.ssml {
-        let mut words = state::reconcile(spec.saved_words, &raw_words).map_err(Error)?;
+        let mut words = state::reconcile(spec.saved_words, &raw_words, mixed).map_err(Error)?;
         crate::app::document::ssml::apply(pending, &word_positions, &mut words).map_err(Error)?;
         Cow::Owned(words)
     } else {
         Cow::Borrowed(spec.saved_words)
     };
-    let (analysis, pronunciation) =
-        state::pronunciation_query(&raw, authored_words.as_ref()).map_err(Error)?;
+    let matched = state::matching_words(&authored_words, &raw_words, mixed).map_err(Error)?;
+    let (analysis, pronunciation) = state::pronunciation_query(&raw, &raw_words, &matched);
     let analysis = Arc::new(analysis);
     let core_parameters = voice.manifest.parameters.clone();
     let mut edits = voice.manifest.edits.clone();
@@ -237,6 +297,15 @@ pub(super) fn prepare(
     edits.scalar_layers = Some(spec.synthesis_layers());
     edits.value_policy = spec.value_policy;
     edits.predict = Some(analysis.predict.clone());
+    edits.semantic_language = mixed;
+    if voice.binding.resources.semantic() && spec.language == Language::Mandarin {
+        edits.semantic_lexical_fallback = Some(automatic_readings(
+            &raw_words,
+            &pronunciation,
+            &authored_words,
+            &matched,
+        ));
+    }
     let mut key = QueryKey {
         text: spec.original.to_owned(),
         language: spec.language,
@@ -249,6 +318,7 @@ pub(super) fn prepare(
         token_signature: state::token_signature(&analysis).map_err(Error)?,
         weights: spec.weights.to_vec(),
         predict: edits.predict.clone(),
+        semantic_lexical_fallback: edits.semantic_lexical_fallback.clone(),
         accent_codes: edits.accent_codes.clone(),
     };
     let mut query = preparation::query(
@@ -256,7 +326,7 @@ pub(super) fn prepare(
         voice,
         &key,
         &analysis,
-        &raw,
+        &baseline_raw,
         &edits,
         spec.keep_prepared_queries,
         profile,
@@ -268,10 +338,27 @@ pub(super) fn prepare(
         .synth
         .controls_prepared(&query, &core_parameters, &edits);
     profile.preview_controls_seconds += started.elapsed().as_secs_f64();
-    let mut phones = preview(&query, &controls?, &analysis, &edits, spec.sentence)?;
+    let mut controls = controls?;
+    let mut phones = preview(&query, &controls, &analysis, &edits, spec.sentence)?;
     let predicted = state::projected_codes(&pronunciation, &phones.segments);
     let fresh = predicted.clone();
-    let mut words = state::reconcile(authored_words.as_ref(), &fresh).map_err(Error)?;
+    let mut words = state::reconcile(authored_words.as_ref(), &fresh, None).map_err(Error)?;
+    if voice.binding.resources.semantic() {
+        let sites: std::collections::BTreeSet<_> =
+            phones.refs.iter().map(|r| (r[0], r[1], r[2])).collect();
+        for (t, word) in words.iter().enumerate() {
+            for (s, syllable) in word.morae.iter().enumerate() {
+                for (p, phone) in syllable.phones.iter().enumerate() {
+                    if phone.duration.edited() && !sites.contains(&(t, s, p)) {
+                        return Err(Error(format!(
+                            "The semantic voice has no separate duration for source phone {:?}",
+                            phone.symbol
+                        )));
+                    }
+                }
+            }
+        }
+    }
     let mut saved = phones.segments.clone();
     state::project(&words, &mut saved);
     let changed = annotate_preview(&phones, &saved, &mut edits)?;
@@ -284,7 +371,7 @@ pub(super) fn prepare(
                 voice,
                 &key,
                 &analysis,
-                &raw,
+                &baseline_raw,
                 &edits,
                 spec.keep_prepared_queries,
                 profile,
@@ -292,15 +379,17 @@ pub(super) fn prepare(
             )?;
         }
         let started = Instant::now();
-        let controls = voice
+        let revised = voice
             .manifest
             .synth
             .controls_prepared(&query, &core_parameters, &edits);
         profile.preview_controls_seconds += started.elapsed().as_secs_f64();
-        phones = preview(&query, &controls?, &analysis, &edits, spec.sentence)?;
+        controls = revised?;
+        phones = preview(&query, &controls, &analysis, &edits, spec.sentence)?;
         words = state::reconcile(
             &words,
             &state::projected_codes(&pronunciation, &phones.segments),
+            None,
         )
         .map_err(Error)?;
     }
@@ -315,10 +404,12 @@ pub(super) fn prepare(
     check()?;
     let preparing = spec.kind == JobKind::Prepare;
     let muted = spec.volume_gain == 0.0;
-    if preparing || muted {
+    if preparing {
+        profile.prepared_units += 1;
+        profile.prepared_phones += phones.segments.len();
+    }
+    if muted || (preparing && (authored || !query.has_prepared_waveform(&controls))) {
         let pcm = if preparing {
-            profile.prepared_units += 1;
-            profile.prepared_phones += phones.segments.len();
             None
         } else {
             if phones.samples > MAX_AUDIO {
@@ -357,12 +448,16 @@ pub(super) fn prepare(
     });
     if let Some(index) = existing {
         let base = cache.baseline.remove(index);
-        let pcm = volume_pcm(Arc::clone(&base.pcm), spec.volume_gain)?;
+        let pcm = if preparing {
+            None
+        } else {
+            Some(volume_pcm(Arc::clone(&base.pcm), spec.volume_gain)?)
+        };
         cache.baseline.push(base);
         profile.baseline_cache_hits += 1;
         return Ok(Prepared::Ready(Output {
             samples: phones.samples,
-            pcm: Some(pcm),
+            pcm,
             pcm_start: 0,
             segments: phones.segments,
             words,
@@ -372,7 +467,7 @@ pub(super) fn prepare(
         }));
     }
     profile.baseline_cache_misses += 1;
-    Ok(Prepared::Audio(Box::new(Audio {
+    let audio = Audio {
         voice: Arc::clone(voice),
         query,
         analysis,
@@ -380,14 +475,24 @@ pub(super) fn prepare(
         sentence: spec.sentence.clone(),
         unit,
         key,
-        volume_gain: spec.volume_gain,
+        volume_gain: if preparing { 1.0 } else { spec.volume_gain },
         phones,
         authored,
         words,
         fresh,
         word_query,
         word_positions,
-    })))
+    };
+    if preparing {
+        let mut rendered = audio.render(profile, check, None)?;
+        if let Some(base) = rendered.baseline {
+            cache.remember(base, spec.generation);
+        }
+        rendered.output.pcm = None;
+        Ok(Prepared::Ready(rendered.output))
+    } else {
+        Ok(Prepared::Audio(Box::new(audio)))
+    }
 }
 impl Audio {
     pub(super) fn samples(&self) -> usize {
@@ -419,7 +524,10 @@ impl Audio {
         } = self;
         let core_parameters = &voice.manifest.parameters;
         let started = Instant::now();
-        let mut budget = super::engine::render_budget(phones.samples);
+        let mut budget = voice.manifest.synth.inference_budget(
+            &analysis.tokens,
+            super::engine::render_budget(phones.samples),
+        );
         let mut pcm_start = 0;
         let playback = target.is_some();
         let rendered = if let Some(target) = target {

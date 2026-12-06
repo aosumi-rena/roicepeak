@@ -178,6 +178,9 @@ impl Player {
         self.cursor.load(Ordering::Relaxed).min(self.len) as f64 / self.rate as f64
     }
     pub fn duration(&self) -> f64 {
+        if let Some(live) = &self.live {
+            return live.duration();
+        }
         self.len as f64 / self.rate as f64
     }
     pub fn range_seconds(&self) -> Option<(f64, f64)> {

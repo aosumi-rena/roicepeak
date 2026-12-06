@@ -4,7 +4,7 @@ use super::{Voice, inheritance::Resolved, resolve, style_rows};
 use crate::app::render::{EmotionBinding, VoiceBinding};
 use roicepeak::{
     dnni,
-    manifest::{CharacterCacheResources, ModelResources},
+    manifest::{CharacterCacheResources, ModelResources, NeuralResources, VoiceResources},
     speech_frontend::Language,
     stylebook::{Offsets, Stylebook},
 };
@@ -27,6 +27,7 @@ struct Description {
     languages: Option<Vec<String>>,
     hex: Option<String>,
     emotions: Option<BTreeMap<String, String>>,
+    rnni: Option<roicepeak::manifest::NeuralResources>,
 }
 #[derive(Deserialize)]
 struct Components {
@@ -77,6 +78,35 @@ pub(super) fn text(value: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+pub(super) fn key_color(value: &str) -> Result<[u8; 3], String> {
+    if value.len() != 6 || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Narrator key color must contain six hexadecimal digits".into());
+    }
+    let mut color = [0; 3];
+    for (index, channel) in color.iter_mut().enumerate() {
+        *channel =
+            u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(color)
+}
+
+pub(super) fn neural_resources(
+    root: &Path,
+    mut resources: NeuralResources,
+) -> Result<NeuralResources, String> {
+    text(&resources.speaker)?;
+    let root = resolve::Root::plain(root.to_owned());
+    for path in resources
+        .duration
+        .iter_mut()
+        .chain(&mut resources.intonation)
+        .chain(&mut resources.acoustic)
+    {
+        *path = resolve::file(&root, path)?;
+    }
+    Ok(resources)
 }
 fn inline(entrance: &Entrance, key: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
     entrance
@@ -131,6 +161,13 @@ pub(super) fn load(
     if !source.starts_with(&canonical_root) {
         return Err("Voice metadata escapes its root".into());
     }
+    if resolved.fields.contains_key("rnni")
+        && !["entrance", "pack_names", "network", "components"]
+            .iter()
+            .any(|key| resolved.fields.contains_key(*key))
+    {
+        return super::standalone::load(root, source, bytes, labels, resolved, inspect_portraits);
+    }
     let expanded = serde_json::to_vec(&resolved.fields).map_err(|e| e.to_string())?;
     if expanded.len() > 8 * 1024 * 1024 {
         return Err("Resolved voice metadata byte limit".into());
@@ -177,14 +214,7 @@ pub(super) fn load(
         .filter(|language| languages.contains(language))
         .chain(languages)
         .find_map(|language| Language::from_name(language));
-    if narrator.key_color.len() != 6 || !narrator.key_color.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Narrator key color must contain six hexadecimal digits".into());
-    }
-    let mut color = [0u8; 3];
-    for (index, channel) in color.iter_mut().enumerate() {
-        *channel = u8::from_str_radix(&narrator.key_color[index * 2..index * 2 + 2], 16)
-            .map_err(|e| e.to_string())?;
-    }
+    let color = key_color(&narrator.key_color)?;
     let network = PathBuf::from("networks").join(resolve::id(&description.network)?);
     let language = PathBuf::from("components/lm").join(resolve::id(&description.components.lm)?);
     let vocoder = PathBuf::from("components/vo").join(resolve::id(&description.components.vo)?);
@@ -365,6 +395,11 @@ pub(super) fn load(
         })
         .transpose()?;
     let resources = ModelResources {
+        neural: description
+            .rnni
+            .clone()
+            .map(|resources| neural_resources(&resolved.neural_root, resources))
+            .transpose()?,
         phonemes: resolve::file(&network_root, &network.join("pe.dnni"))?,
         language: resolve::file(&components_root, &language.join("lm.dnni"))?,
         intonation: resolve::file(&network_root, &network.join("im.dnni"))?,
@@ -453,7 +488,7 @@ pub(super) fn load(
             source: source.to_path_buf(),
             source_bytes,
             metadata_files,
-            resources,
+            resources: VoiceResources::Native(resources),
             main_emotion: Some(narrator.main_emotion_engine_key),
             emotion_bindings,
         },

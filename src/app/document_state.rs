@@ -2,6 +2,7 @@ use super::{Segment, alignment};
 use roicepeak::{
     japanese::Analysis,
     phonemes::{Phone, Syllable, Token},
+    speech_frontend::Language,
 };
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -165,13 +166,25 @@ impl WordState {
         self.pronunciation_edited = false;
         true
     }
+    pub fn accepts_reading(&self, saved: &Self, mixed: Option<Language>) -> bool {
+        self.language == saved.language
+            || (saved.pronunciation_edited
+                && saved.language == Language::English.token_id()
+                && self.surface == saved.surface
+                && mixed.is_some_and(|base| {
+                    self.language == base.token_id()
+                        && base.english_loan_reading(&self.surface).is_some()
+                }))
+    }
+
     pub fn replace_reading(&mut self, baseline: &Self, token: &Token) -> bool {
-        if self.same_pronunciation(&token.syllables) {
+        if self.language == token.language && self.same_pronunciation(&token.syllables) {
             return false;
         }
-        if baseline.same_pronunciation(&token.syllables) {
+        if baseline.language == token.language && baseline.same_pronunciation(&token.syllables) {
             return self.reset_reading(baseline);
         }
+        self.language = token.language;
         let predict = self.language == 1;
         self.morae = Self::from_token(token, &vec![predict; token.syllables.len()]).morae;
         if predict {
@@ -357,14 +370,17 @@ pub fn from_analysis(analysis: &Analysis) -> Result<Vec<WordState>, String> {
         .map(|(token, predict)| WordState::from_token(token, predict))
         .collect())
 }
-pub fn pronunciation_query(
-    raw: &Analysis,
-    saved: &[WordState],
-) -> Result<(Analysis, Vec<WordState>), String> {
-    let fresh = from_analysis(raw)?;
-    let mut pronunciation = fresh.clone();
+pub fn matching_words<'a>(
+    saved: &'a [WordState],
+    fresh: &[WordState],
+    mixed: Option<Language>,
+) -> Result<Vec<Option<&'a WordState>>, String> {
+    let mut matched = vec![None; fresh.len()];
+    if saved.is_empty() {
+        return Ok(matched);
+    }
     let oi = ordinary(saved);
-    let ni = ordinary(&fresh);
+    let ni = ordinary(fresh);
     let changes = alignment::align(
         &oi.iter()
             .map(|i| saved[*i].surface.as_str())
@@ -373,8 +389,6 @@ pub fn pronunciation_query(
             .map(|i| fresh[*i].surface.as_str())
             .collect::<Vec<_>>(),
     )?;
-    let mut tokens: Vec<_> = fresh.iter().map(WordState::token).collect();
-    let mut predict = raw.predict.clone();
     for change in changes {
         if change.kind != 0 {
             continue;
@@ -382,10 +396,53 @@ pub fn pronunciation_query(
         let (Some(a), Some(b)) = (change.old, change.new) else {
             continue;
         };
-        let old = &saved[oi[a]];
-        let index = ni[b];
-        let new = &fresh[index];
-        if old.pronunciation_edited && old.language == new.language {
+        if fresh[ni[b]].accepts_reading(&saved[oi[a]], mixed) {
+            matched[ni[b]] = Some(&saved[oi[a]]);
+        }
+    }
+    Ok(matched)
+}
+pub fn with_saved_readings(
+    lexicon: &roicepeak::rnni::SemanticLexicon,
+    language: roicepeak::speech_frontend::Language,
+    text: &str,
+    saved: &[WordState],
+) -> Result<Option<Analysis>, String> {
+    if language == Language::Japanese
+        || !saved.iter().any(|w| {
+            w.manual()
+                && (Language::from_token_id(w.language) == Some(Language::English)
+                    || (matches!(language, Language::Cantonese | Language::Mandarin)
+                        && Language::from_token_id(w.language) == Some(language)))
+        })
+    {
+        return Ok(None);
+    }
+    let native = language
+        .analyze_semantic(text, None)
+        .map_err(|e| e.to_string())?;
+    let words = from_analysis(&native)?;
+    let matched = matching_words(saved, &words, None)?;
+    lexicon
+        .adapt_readings(language, native, |i| {
+            matched[i].is_some_and(WordState::manual)
+        })
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+pub fn pronunciation_query(
+    raw: &Analysis,
+    fresh: &[WordState],
+    matched: &[Option<&WordState>],
+) -> (Analysis, Vec<WordState>) {
+    let mut pronunciation = fresh.to_vec();
+    let mut tokens: Vec<_> = fresh.iter().map(WordState::token).collect();
+    let mut predict = raw.predict.clone();
+    for (index, prior) in matched.iter().enumerate() {
+        if let Some(old) = prior
+            && old.pronunciation_edited
+        {
+            pronunciation[index].language = old.language;
             pronunciation[index].morae = old.morae.clone();
             pronunciation[index].pronunciation_edited = true;
             for mora in &mut pronunciation[index].morae {
@@ -399,7 +456,17 @@ pub fn pronunciation_query(
                 .collect();
         }
     }
-    Ok((
+    if tokens
+        .iter()
+        .zip(fresh)
+        .any(|(t, w)| t.language != w.language)
+    {
+        roicepeak::speech_frontend::attach_english_punctuation(&mut tokens);
+        for (word, token) in pronunciation.iter_mut().zip(&tokens) {
+            word.language = token.language;
+        }
+    }
+    (
         Analysis {
             tokens,
             input_ranges: raw.input_ranges.clone(),
@@ -408,12 +475,16 @@ pub fn pronunciation_query(
             predict,
         },
         pronunciation,
-    ))
+    )
 }
 pub fn token_signature(analysis: &Analysis) -> Result<Vec<u8>, String> {
     serde_json::to_vec(&from_analysis(analysis)?).map_err(|e| e.to_string())
 }
-pub fn reconcile(saved: &[WordState], fresh: &[WordState]) -> Result<Vec<WordState>, String> {
+pub fn reconcile(
+    saved: &[WordState],
+    fresh: &[WordState],
+    mixed: Option<Language>,
+) -> Result<Vec<WordState>, String> {
     let oi = ordinary(saved);
     let ni = ordinary(fresh);
     let changes = alignment::align(
@@ -432,18 +503,18 @@ pub fn reconcile(saved: &[WordState], fresh: &[WordState]) -> Result<Vec<WordSta
         let (Some(a), Some(b)) = (change.old, change.new) else {
             continue;
         };
-        retain(&saved[oi[a]], &mut output[ni[b]]);
+        retain(&saved[oi[a]], &mut output[ni[b]], mixed);
     }
     for out in &mut output {
         if boundaries(out.pos) {
             if let Some(old) = saved.iter().find(|old| old.pos == out.pos) {
-                retain(old, out);
+                retain(old, out, None);
             }
         }
     }
     Ok(output)
 }
-fn retain(old: &WordState, new: &mut WordState) {
+fn retain(old: &WordState, new: &mut WordState, mixed: Option<Language>) {
     let same = old.surface == new.surface
         && old.language == new.language
         && old.morae.len() == new.morae.len()
@@ -469,7 +540,9 @@ fn retain(old: &WordState, new: &mut WordState) {
             }
         }
         *new = kept;
-    } else if old.surface == new.surface && old.language == new.language && old.pronunciation_edited
+    } else if old.surface == new.surface
+        && old.pronunciation_edited
+        && new.accepts_reading(old, mixed)
     {
         *new = old.clone();
     }

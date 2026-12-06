@@ -22,6 +22,7 @@ use std::{
 };
 const MAX_MODEL_BYTES: u64 = 768 * 1024 * 1024;
 const MAX_COMPILED_BYTES: usize = 768 * 1024 * 1024;
+const MAX_SEMANTIC_BYTES: usize = 2 * 1024 * 1024 * 1024;
 const MAX_COMPILED_VOICES: usize = 64;
 const MAX_BASELINES: usize = 64;
 const MAX_BASELINE_BYTES: usize = 64 * 1024 * 1024;
@@ -73,6 +74,15 @@ pub(super) struct CachedVoice {
     model_files: usize,
     voice_charge: usize,
     model_charge: ModelMemory,
+}
+impl CachedVoice {
+    fn retained_models(&self, reserved: Option<ModelMemory>) -> ModelMemory {
+        if self.binding.resources.semantic() && reserved != Some(self.model_charge) {
+            self.manifest.synth.resident_model_memory()
+        } else {
+            self.model_charge
+        }
+    }
 }
 pub(super) struct VoiceLease {
     pub(super) voice: Arc<CachedVoice>,
@@ -271,8 +281,14 @@ impl Cache {
         Ok(())
     }
     pub(super) fn retained_bytes(&self) -> usize {
-        let models =
-            ModelMemory::retained_bytes(self.voices.iter().map(|voice| &voice.model_charge));
+        self.retained_bytes_with(None)
+    }
+    fn retained_bytes_with(&self, reserved: Option<ModelMemory>) -> usize {
+        let models = ModelMemory::retained_bytes(
+            self.voices
+                .iter()
+                .map(|voice| voice.retained_models(reserved)),
+        );
         self.voices.iter().fold(models, |total, voice| {
             total.saturating_add(voice.voice_charge)
         })
@@ -295,7 +311,12 @@ impl Cache {
             }
             paths.push(path.clone());
         }
-        let stamp = stamps(&paths, MAX_MODEL_BYTES).map_err(stale)?;
+        let limit = if resources.semantic() {
+            MAX_SEMANTIC_BYTES as u64
+        } else {
+            MAX_MODEL_BYTES
+        };
+        let stamp = stamps(&paths, limit).map_err(stale)?;
         Ok(ValidatedVoice {
             binding: self.binding_snapshot(binding),
             path,
@@ -304,7 +325,11 @@ impl Cache {
             model_files,
         })
     }
-    pub(super) fn voice(&mut self, validated: &ValidatedVoice) -> CoreResult<VoiceLease> {
+    pub(super) fn voice(
+        &mut self,
+        validated: &ValidatedVoice,
+        language: Language,
+    ) -> CoreResult<VoiceLease> {
         let ValidatedVoice {
             binding,
             path,
@@ -316,27 +341,21 @@ impl Cache {
             &v.path == path && &v.stamp == stamp && v.binding.as_ref() == binding.as_ref()
         }) {
             let voice = self.voices.remove(i);
-            self.voices.push(Arc::clone(&voice));
-            return Ok(VoiceLease {
-                voice,
-                cache_hit: true,
-                evicted: 0,
-                retained_bytes: self.retained_bytes(),
-                retained_entries: self.voices.len(),
-                retained: true,
-            });
+            return Ok(self.retain_voice(voice, language, true, 0));
         }
         let resources = &binding.resources;
         let shared = self.voices.iter().rev().find(|voice| {
             voice.model_files == *model_files
                 && voice.stamp[..*model_files] == stamp[..*model_files]
-                && voice.binding.resources.vocoder_effects == resources.vocoder_effects
+                && resources.can_rebind(&voice.binding.resources)
         });
-        let manifest = match shared {
-            Some(voice) => Manifest::from_resources_reusing(resources, &voice.manifest)?,
-            None => Manifest::from_resources(resources)?,
+        let manifest = resources.load(shared.map(|voice| &voice.manifest))?;
+        let limit = if resources.semantic() {
+            MAX_SEMANTIC_BYTES
+        } else {
+            MAX_COMPILED_BYTES
         };
-        if &stamps(paths, MAX_MODEL_BYTES)? != stamp
+        if &stamps(paths, limit as u64)? != stamp
             || read(&path, 8 * 1024 * 1024)?.as_slice() != binding.source_bytes.as_slice()
         {
             return Err(Error(super::STALE_VOICE.into()));
@@ -356,28 +375,51 @@ impl Cache {
         let before = self.voices.len();
         self.voices
             .retain(|existing| existing.path != voice.path || existing.stamp == voice.stamp);
-        let mut evicted = before - self.voices.len();
+        Ok(self.retain_voice(voice, language, false, before - self.voices.len()))
+    }
+
+    fn retain_voice(
+        &mut self,
+        voice: Arc<CachedVoice>,
+        language: Language,
+        cache_hit: bool,
+        mut evicted: usize,
+    ) -> VoiceLease {
+        let semantic = voice.binding.resources.semantic();
+        let reserved = (semantic && language == Language::Mandarin).then_some(voice.model_charge);
+        let limit = if semantic {
+            MAX_SEMANTIC_BYTES
+        } else {
+            MAX_COMPILED_BYTES
+        };
         let retained = voice
             .voice_charge
-            .saturating_add(voice.model_charge.bytes())
-            <= MAX_COMPILED_BYTES;
+            .saturating_add(voice.retained_models(reserved).bytes())
+            <= limit;
         if retained {
             self.voices.push(Arc::clone(&voice));
-            while self.voices.len() > MAX_COMPILED_VOICES
-                || self.retained_bytes() > MAX_COMPILED_BYTES
-            {
-                self.voices.remove(0);
-                evicted += 1;
-            }
         }
-        self.queries.retain(|entry| entry.owner.strong_count() > 0);
-        Ok(VoiceLease {
+        let cache_limit = if self.voices.iter().any(|v| v.binding.resources.semantic()) {
+            MAX_SEMANTIC_BYTES
+        } else {
+            MAX_COMPILED_BYTES
+        };
+        let mut retained_bytes = self.retained_bytes_with(reserved);
+        while self.voices.len() > MAX_COMPILED_VOICES || retained_bytes > cache_limit {
+            self.voices.remove(0);
+            evicted += 1;
+            retained_bytes = self.retained_bytes_with(reserved);
+        }
+        if !cache_hit || evicted > 0 || !retained {
+            self.queries.retain(|entry| entry.owner.strong_count() > 0);
+        }
+        VoiceLease {
             voice,
-            cache_hit: false,
+            cache_hit,
             evicted,
-            retained_bytes: self.retained_bytes(),
+            retained_bytes,
             retained_entries: self.voices.len(),
             retained,
-        })
+        }
     }
 }

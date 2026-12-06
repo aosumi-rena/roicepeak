@@ -6,6 +6,8 @@ use crate::app::{
 use roicepeak::{
     frontend::{Tagger, UserDictionary, UserPartOfSpeech, UserWord},
     japanese::Pronunciation,
+    manifest::VoiceResources,
+    rnni::SemanticLexicon,
     speech_frontend::Language,
 };
 use std::path::Path;
@@ -68,9 +70,9 @@ fn boundary(word: &WordState) -> bool {
     matches!(word.pos, 0x2000 | 0x2001)
 }
 
-fn retainable(old: &WordState, new: &WordState) -> bool {
+fn retainable(old: &WordState, new: &WordState, mixed: Option<Language>) -> bool {
     old.surface == new.surface
-        && old.language == new.language
+        && new.accepts_reading(old, mixed)
         && old.pos == new.pos
         && (old.pronunciation_edited
             || (old.morae.len() == new.morae.len()
@@ -84,7 +86,11 @@ fn retainable(old: &WordState, new: &WordState) -> bool {
                 })))
 }
 
-fn preserve(saved: &[WordState], fresh: &mut [WordState]) -> Result<(), String> {
+fn preserve(
+    saved: &[WordState],
+    fresh: &mut [WordState],
+    mixed: Option<Language>,
+) -> Result<(), String> {
     let ordinary = |words: &[WordState]| {
         words
             .iter()
@@ -107,13 +113,13 @@ fn preserve(saved: &[WordState], fresh: &mut [WordState]) -> Result<(), String> 
             continue;
         }
         if let (Some(a), Some(b)) = (change.old, change.new) {
-            if retainable(&saved[old[a]], &fresh[new[b]]) {
+            if retainable(&saved[old[a]], &fresh[new[b]], mixed) {
                 fresh[new[b]] = saved[old[a]].clone();
             }
         }
     }
     for word in fresh.iter_mut().filter(|word| boundary(word)) {
-        if let Some(old) = saved.iter().find(|old| retainable(old, word)) {
+        if let Some(old) = saved.iter().find(|old| retainable(old, word, None)) {
             *word = old.clone();
         }
     }
@@ -122,6 +128,7 @@ fn preserve(saved: &[WordState], fresh: &mut [WordState]) -> Result<(), String> 
 
 pub(crate) fn prepare(
     project: &Project,
+    config: Option<&crate::app::render::Config>,
     dictionary_path: Option<&Path>,
     snapshot: &dictionary::Snapshot,
 ) -> Result<Project, String> {
@@ -130,8 +137,10 @@ pub(crate) fn prepare(
     }
     let mut prepared = project.clone();
     let mut lexical: Option<(Tagger, UserDictionary)> = None;
+    let mut lexicon: Option<((&Path, Option<&Path>), SemanticLexicon)> = None;
     for block in &mut prepared.blocks {
         block.sync_sentences()?;
+        let binding = config.and_then(|c| c.binding(&block.narrator).ok());
         for sentence in &mut block.sentences {
             if current(sentence) && sentence.ssml.is_none() {
                 continue;
@@ -150,15 +159,44 @@ pub(crate) fn prepare(
                         .map_err(|e| e.to_string())?;
                     lexical = Some((tagger, user));
                 }
-                let analysis = language
-                    .analyze(
-                        &sentence.text,
-                        lexical.as_ref().map(|(tagger, user)| (tagger, user)),
-                    )
-                    .map_err(|e| e.to_string())?;
+                let dictionary = lexical.as_ref().map(|(tagger, user)| (tagger, user));
+                let analysis = match binding.map(|voice| &voice.resources) {
+                    Some(VoiceResources::Semantic { paths, .. }) => {
+                        let files = (paths.lexicon.as_path(), paths.mandarin_readings.as_deref());
+                        if lexicon.as_ref().is_none_or(|(key, _)| *key != files) {
+                            lexicon = Some((
+                                files,
+                                SemanticLexicon::load_with_readings(files.0, files.1)
+                                    .map_err(|e| e.to_string())?,
+                            ));
+                        }
+                        let lexicon = &lexicon.as_ref().unwrap().1;
+                        match state::with_saved_readings(
+                            lexicon,
+                            language,
+                            &sentence.text,
+                            &old_words,
+                        )? {
+                            Some(analysis) => Ok(analysis),
+                            None => lexicon.analyze(language, &sentence.text),
+                        }
+                    }
+                    None if matches!(language, Language::Mandarin | Language::Cantonese)
+                        && old_words.iter().any(|w| {
+                            Language::from_token_id(w.language) == Some(Language::English)
+                        }) =>
+                    {
+                        language.analyze_semantic(&sentence.text, dictionary)
+                    }
+                    _ => language.analyze(&sentence.text, dictionary),
+                }
+                .map_err(|e| e.to_string())?;
                 let positions = WordPositions::from_analysis(&sentence.text, &analysis)?;
                 let mut words = state::from_analysis(&analysis)?;
-                preserve(&sentence.words, &mut words)?;
+                let mixed = binding
+                    .is_none_or(|b| b.resources.semantic())
+                    .then_some(language);
+                preserve(&sentence.words, &mut words, mixed)?;
                 sentence.words = words;
                 sentence.word_positions = positions;
             }

@@ -22,14 +22,17 @@ pub(super) fn prepare(
 ) -> Result<unit::Prepared> {
     let check = || check(session, shared);
     check()?;
-    let planned = &session.plan.units[unit_index];
+    let planned = &session.fixed_plan().units[unit_index];
     let block = request
         .project
         .blocks
         .iter()
         .find(|block| block.id == planned.block)
         .ok_or_else(|| Error("Playback block is no longer available".into()))?;
-    if !request.user_dictionary.same(&session.plan.user_dictionary) {
+    if !request
+        .user_dictionary
+        .same(&session.fixed_plan().user_dictionary)
+    {
         return Err(Error(
             "Playback dictionary disagrees with its preparation".into(),
         ));
@@ -87,7 +90,7 @@ pub(super) fn prepare(
     } else {
         let voice_started = Instant::now();
         profile.voice_requests += 1;
-        let lease_result = cache.voice(&validated);
+        let lease_result = cache.voice(&validated, language);
         profile.voice_seconds += voice_started.elapsed().as_secs_f64();
         let lease = lease_result?;
         profile.voice_lease(&lease);

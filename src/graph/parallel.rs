@@ -24,7 +24,7 @@ pub(super) fn pool() -> Option<&'static ThreadPool> {
     .as_ref()
 }
 
-pub(super) struct FallibleRows {
+pub(crate) struct FallibleRows {
     rows: usize,
     grain: usize,
     pool: Option<&'static ThreadPool>,
@@ -35,7 +35,7 @@ impl FallibleRows {
         Self::grouped(rows, macs_per_row, 1)
     }
 
-    pub(super) fn grouped(rows: usize, macs_per_row: usize, rows_per_group: usize) -> Self {
+    pub(crate) fn grouped(rows: usize, macs_per_row: usize, rows_per_group: usize) -> Self {
         if rows < 8 || rows.saturating_mul(macs_per_row) < MIN_PARALLEL_MACS {
             return Self {
                 rows,
@@ -63,11 +63,11 @@ impl FallibleRows {
         }
     }
 
-    pub(super) fn chunks(&self) -> usize {
+    pub(crate) fn chunks(&self) -> usize {
         self.rows.div_ceil(self.grain)
     }
 
-    pub(super) fn execute(
+    pub(crate) fn execute(
         &self,
         output: &mut [f32],
         channels: usize,

@@ -104,16 +104,17 @@ impl Work {
             return false;
         };
         let prepared = catch_unwind(AssertUnwindSafe(|| {
-            let (result, operators) = profiling::capture(|| {
-                playback_unit::prepare(
-                    &self.request,
-                    &self.session,
-                    index,
-                    cache,
-                    shared,
-                    &mut self.profile,
-                )
-            });
+            let (result, operators) =
+                JobKind::Playback.capture(shared, self.session.generation, || {
+                    playback_unit::prepare(
+                        &self.request,
+                        &self.session,
+                        index,
+                        cache,
+                        shared,
+                        &mut self.profile,
+                    )
+                });
             merge_operators(&mut self.profile, operators);
             result
         }))
@@ -215,7 +216,7 @@ impl Work {
         } else if self.session.failure().is_some() {
             "failed"
         } else if self.session.finished() {
-            self.profile.output_samples = self.session.plan.samples;
+            self.profile.output_samples = self.session.available_samples();
             "succeeded"
         } else {
             "rendering_sentences"
@@ -240,7 +241,9 @@ impl Work {
 fn run(audio: unit::Audio, session: &Playback, index: usize, shared: &Shared) -> Completed {
     let mut profile = RenderProfile::default();
     let (result, operators) = catch_unwind(AssertUnwindSafe(|| {
-        profiling::capture(|| playback_unit::render(audio, session, index, shared, &mut profile))
+        JobKind::Playback.capture(shared, session.generation, || {
+            playback_unit::render(audio, session, index, shared, &mut profile)
+        })
     }))
     .unwrap_or_else(|_| {
         profile.panicked = true;

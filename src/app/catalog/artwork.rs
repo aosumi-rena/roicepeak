@@ -18,6 +18,8 @@ pub struct PortraitSources {
     declarations: BTreeMap<String, Declaration>,
     default_region: Option<[i32; 4]>,
     identity: u64,
+    avatar_file: Option<PathBuf>,
+    portrait_file: Option<(PathBuf, Option<[i32; 4]>)>,
 }
 impl PortraitSources {
     pub(super) fn new(
@@ -35,12 +37,51 @@ impl PortraitSources {
             declarations,
             default_region,
             identity: hash.finish(),
+            avatar_file: None,
+            portrait_file: None,
         }
+    }
+    pub(super) fn standalone(
+        root: &resolve::Root,
+        metadata: Arc<Vec<u8>>,
+        avatar: Option<PathBuf>,
+        portrait: Option<PathBuf>,
+        default_region: Option<[i32; 4]>,
+        side_panel_region: Option<[i32; 4]>,
+    ) -> Self {
+        let mut sources = Self::new(root, metadata, BTreeMap::new(), default_region);
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        sources.identity.hash(&mut hash);
+        if let Some(path) = &portrait
+            && let Ok(metadata) = std::fs::metadata(path)
+        {
+            metadata.len().hash(&mut hash);
+            metadata.modified().ok().hash(&mut hash);
+        }
+        sources.identity = hash.finish();
+        sources.avatar_file = avatar;
+        sources.portrait_file = portrait.map(|file| (file, side_panel_region));
+        sources
+    }
+    pub(super) fn artwork_files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.avatar_file
+            .iter()
+            .chain(self.portrait_file.iter().map(|(file, _)| file))
     }
     pub(crate) fn identity(&self) -> u64 {
         self.identity
     }
     pub(crate) fn load(&self, engine_key: &str) -> Result<Option<Portrait>, String> {
+        if let Some((path, side_panel_region)) = &self.portrait_file
+            && engine_key == "normal"
+        {
+            return portrait(
+                resolve::read(path, 16 * 1024 * 1024)?,
+                self.default_region,
+                *side_panel_region,
+            )
+            .map(Some);
+        }
         let Some(declaration) = self.declarations.get(engine_key) else {
             return Ok(None);
         };
@@ -114,33 +155,31 @@ pub(super) fn load_declared(
         }
         bytes
     };
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+    validate_image(&bytes)?;
+    Ok(Some(bytes))
+}
+pub(super) fn validate_image(bytes: &[u8]) -> Result<[u32; 2], String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let (width, height) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
         return Err("Artwork pixel size limit".into());
     }
-    Ok(Some(bytes))
+    Ok([width, height])
 }
 pub(super) fn portrait(
     bytes: Vec<u8>,
     default_region: Option<[i32; 4]>,
     side_panel_region: Option<[i32; 4]>,
 ) -> Result<Portrait, String> {
-    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let (width, height) = reader.into_dimensions().map_err(|e| e.to_string())?;
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 40_000_000 {
-        return Err("Portrait pixel size limit".into());
-    }
+    let pixel_size = validate_image(&bytes)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hash);
     Ok(Portrait {
         content_key: hash.finish(),
         bytes: Arc::from(bytes),
-        pixel_size: [width, height],
+        pixel_size,
         default_region,
         side_panel_region,
     })

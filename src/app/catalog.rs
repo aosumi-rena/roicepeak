@@ -3,6 +3,7 @@ mod identity;
 mod inheritance;
 mod labels;
 mod metadata;
+mod standalone;
 mod style_rows;
 pub(super) mod watch;
 pub use artwork::PortraitSources;
@@ -271,6 +272,9 @@ impl Catalog {
                 }
                 for path in voice.binding.resources.file_paths() {
                     loader.catalog.watched.record(&path);
+                }
+                for path in voice.portrait_sources.artwork_files() {
+                    loader.catalog.watched.record(path);
                 }
             }
         }

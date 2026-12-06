@@ -59,7 +59,7 @@ mod script_interactions;
 mod script_playback;
 mod script_view;
 mod sentence_edit;
-mod sentences;
+use roicepeak::sentences;
 mod settings;
 mod shortcut_dialog;
 mod shortcut_editor;

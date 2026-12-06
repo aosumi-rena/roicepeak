@@ -1,5 +1,13 @@
+#[path = "synthesis_contour.rs"]
+mod contour;
+#[path = "synthesis_envelope.rs"]
+mod envelope;
 #[path = "synthesis_query.rs"]
 mod query;
+#[path = "app/audio_resample.rs"]
+mod rate_conversion;
+#[path = "synthesis_semantic.rs"]
+mod semantic;
 pub use query::PreparedQuery;
 #[path = "synthesis_duration.rs"]
 mod duration;
@@ -47,6 +55,8 @@ pub struct Parameters {
 pub struct Edits {
     pub accent_codes: Option<Vec<u32>>,
     pub predict: Option<Vec<Vec<bool>>>,
+    pub semantic_language: Option<crate::speech_frontend::Language>,
+    pub semantic_lexical_fallback: Option<Vec<Vec<bool>>>,
     pub seed_variations: Option<Vec<i32>>,
     pub seed_base: i32,
     pub pitch: BTreeMap<usize, f32>,
@@ -69,6 +79,9 @@ impl Edits {
         m::sum([
             m::optional(&self.accent_codes, m::values),
             m::optional(&self.predict, |rows| m::nested(rows, m::values)),
+            m::optional(&self.semantic_lexical_fallback, |rows| {
+                m::nested(rows, m::values)
+            }),
             m::optional(&self.seed_variations, m::values),
             m::btree(&self.pitch, |_| 0, |_| 0),
             m::btree(&self.duration, |_| 0, |_| 0),
@@ -91,6 +104,7 @@ pub enum BoundarySilence {
     Predicted,
     NativeEditorDefault,
 }
+const EDITOR_LEADING_SECONDS: f32 = f32::from_bits(0x3d4c_cccd);
 impl Default for Parameters {
     fn default() -> Self {
         Self {
@@ -105,13 +119,22 @@ impl Default for Parameters {
 }
 pub struct Synthesizer {
     identity: Arc<()>,
-    models: Arc<CompiledModels>,
+    provider: Provider,
     stylebook: Stylebook,
     speaker: usize,
     speaker_im: Vec<f32>,
     speaker_accent: Vec<f32>,
     speaker_pitch: Vec<f32>,
     speaker_decoder: Vec<f32>,
+    neural: Option<crate::rnni::VoiceModels>,
+}
+enum Provider {
+    Native(Arc<CompiledModels>),
+    Standalone(Vec<crate::speech_frontend::Language>),
+    Semantic(
+        Box<crate::rnni::SemanticVoice>,
+        Vec<crate::speech_frontend::Language>,
+    ),
 }
 pub struct Models<'a, 'b> {
     pub phonemes: &'b Node<'a>,
@@ -151,28 +174,64 @@ pub struct RenderTimings {
     pub total: Duration,
 }
 impl Synthesizer {
+    fn native(&self) -> Result<&Arc<CompiledModels>> {
+        match &self.provider {
+            Provider::Native(models) => Ok(models),
+            Provider::Standalone(_) | Provider::Semantic(..) => {
+                Err(invalid("Standalone RNNI voice has no native models"))
+            }
+        }
+    }
     pub fn emotions(&self) -> &[String] {
-        &self.stylebook.emotions
+        &self.stylebook().emotions
+    }
+    pub fn inference_budget(&self, tokens: &[Token], ordinary: Budget) -> Budget {
+        let Provider::Semantic(voice, _) = &self.provider else {
+            return ordinary;
+        };
+        let phones = tokens
+            .iter()
+            .flat_map(|t| &t.syllables)
+            .map(|s| s.phones.len())
+            .sum();
+        voice.passage_budget(phones, Budget::semantic())
+    }
+
+    pub fn semantic_lexicon(&self) -> Option<&crate::rnni::SemanticLexicon> {
+        match &self.provider {
+            Provider::Semantic(voice, _) => Some(&voice.lexicon),
+            _ => None,
+        }
     }
 
     pub fn stylebook(&self) -> &Stylebook {
-        &self.stylebook
+        match &self.provider {
+            Provider::Semantic(voice, _) => &voice.stylebook,
+            _ => &self.stylebook,
+        }
     }
 
     fn style_inputs<'a>(&self, embedding: &'a [f32]) -> Result<(&'a [f32], &'a [f32])> {
-        match self.models.style_layout {
+        match self.native()?.style_layout {
             Some(layout) => layout.split(embedding),
             None => Ok((embedding, embedding)),
         }
     }
     pub fn set_vocoder_effects(&mut self, effects: Effects) {
-        Arc::make_mut(&mut self.models).vocoder.set_effects(effects);
+        if let Provider::Native(models) = &mut self.provider {
+            Arc::make_mut(models).vocoder.set_effects(effects);
+            self.identity = Arc::new(());
+        }
+    }
+    pub(crate) fn set_voice_models(&mut self, models: crate::rnni::VoiceModels) {
+        self.neural = Some(models);
         self.identity = Arc::new(());
     }
     pub fn set_character_cache(&mut self, cache: CharacterCache) -> Result<()> {
-        Arc::make_mut(&mut self.models)
-            .lm
-            .set_character_cache(cache)?;
+        let Provider::Native(models) = &mut self.provider else {
+            return Err(invalid("Character cache requires a native language model"));
+        };
+        Arc::make_mut(models).lm.set_character_cache(cache)?;
         self.identity = Arc::new(());
         Ok(())
     }
@@ -273,8 +332,8 @@ impl Synthesizer {
         if !params.fixed_seeding && (edits.seed_variations.is_some() || edits.seed_base != 0) {
             return Err(invalid("seed variations and base require fixed seeding"));
         }
-        if matches!(self.models.acoustic.as_ref(), Acoustic::Legacy(_))
-            && (edits.seed_variations.is_some() || edits.seed_base != 0)
+        if (edits.seed_variations.is_some() || edits.seed_base != 0)
+            && !matches!(&self.provider, Provider::Native(models) if matches!(models.acoustic.as_ref(), Acoustic::Modern(..)))
         {
             return Err(invalid(
                 "seed variation edits require modern acoustic models",
@@ -310,7 +369,6 @@ impl Synthesizer {
         let predict = &prepared.prediction_mask;
         let controlled = self.prepared_controls_impl(prepared, params, edits)?;
         let controls = controlled.values;
-        let mut mandarin = self.mandarin_pitch(prepared, &controls, first_frame);
         let controls_elapsed = stage_elapsed();
         let mut stages = BTreeMap::new();
         if let Some(mask) = predict {
@@ -319,7 +377,9 @@ impl Synthesizer {
                 Tensor::new(mask.len(), 1, mask.iter().map(|v| f32::from(*v)).collect())?,
             );
         }
-        stages.insert("language", prepared.language.clone());
+        if prepared.envelope.is_none() && prepared.semantic.is_none() {
+            stages.insert("language", prepared.language.clone());
+        }
         stages.insert("prosody", prepared.prosody.clone());
         let publish_packets = emit.is_some();
         let bap = style.aperiodicity.unwrap_or([0.0; 5]);
@@ -341,6 +401,61 @@ impl Synthesizer {
             }
             Ok(sample)
         };
+        if prepared.envelope.is_some() || prepared.semantic.is_some() {
+            let (mut pcm, acoustic_elapsed) = if let Some(query) = &prepared.semantic {
+                let Provider::Semantic(voice, _) = &self.provider else {
+                    return Err(invalid("Semantic query requires its registered voice"));
+                };
+                let acoustic_elapsed = stage_elapsed();
+                let cents = self.phone_pitch_offsets(prepared, params, edits)?;
+                let pcm = query.render(voice, &controls, cents.as_deref(), budget)?;
+                query.stages(&mut stages)?;
+                (pcm, acoustic_elapsed)
+            } else {
+                let envelope = self.predict_envelope(
+                    prepared,
+                    prepared.envelope.as_ref().unwrap(),
+                    &controls,
+                    params,
+                    edits,
+                    budget,
+                )?;
+                let acoustic_elapsed = stage_elapsed();
+                let pcm = crate::rnni::waveform::render(&envelope, budget)?.into_column()?;
+                stages.insert("envelope", envelope);
+                (pcm, acoustic_elapsed)
+            };
+            for sample in pcm.values_mut() {
+                *sample = scale(*sample)?;
+            }
+            if let Some(emit) = emit {
+                emit(pcm.values())?;
+            }
+            stages.insert("pcm", pcm);
+            stages.insert("controls", controls);
+            return Ok(Render {
+                encoded: x,
+                raw_query_durations: prepared.raw_query_durations.clone(),
+                raw_query_intonation: prepared
+                    .intonation_coordinates(params.invert_intonation || scalar_layers.is_some()),
+                phone_timing: controlled.phone_timing,
+                stages,
+                timings: started.map(|start| RenderTimings {
+                    controls: controls_elapsed,
+                    acoustic: acoustic_elapsed,
+                    vocoder_and_gain: stage_elapsed(),
+                    total: start.elapsed(),
+                    ..Default::default()
+                }),
+            });
+        }
+        let models = self.native()?;
+        let mut learned = prepared
+            .contour
+            .as_ref()
+            .map(|p| contour::Contours::new(p, &controls, first_frame))
+            .transpose()?;
+        let mut mandarin = self.mandarin_pitch(prepared, &controls, first_frame);
         let mut publish = |samples: &[f32]| -> Result<()> {
             if let Some(emit) = emit.as_deref_mut() {
                 let scaled = samples
@@ -355,17 +470,27 @@ impl Synthesizer {
         let mut streamed_pcm = None;
         let mut streamed_vocoder_time = Duration::ZERO;
         let mut feed_vocoder =
-            |vocoder: &mut PcmPackets<'_>, physical: &mut Tensor, end, budget: &mut Budget| {
+            |vocoder: &mut PcmPackets<'_>,
+             physical: &mut Tensor,
+             end,
+             budget: &mut Budget,
+             learned: Option<&mut contour::Contours>| {
                 constrain_physical(physical, bap);
-                mandarin.apply(physical.values_mut(), self.models.vocoder.forces_voicing());
+                mandarin.apply(physical.values_mut(), models.vocoder.forces_voicing());
                 let started = collect_timings.then(Instant::now);
-                vocoder.feed(physical, end, budget, &mut publish)?;
+                if let Some(learned) = learned {
+                    if let Some(packet) = learned.push(physical, end, budget)? {
+                        vocoder.feed(&packet, end, budget, &mut publish)?;
+                    }
+                } else {
+                    vocoder.feed(physical, end, budget, &mut publish)?;
+                }
                 if let Some(started) = started {
                     streamed_vocoder_time += started.elapsed();
                 }
                 Ok(())
             };
-        let mut physical = match self.models.acoustic.as_ref() {
+        let mut physical = match models.acoustic.as_ref() {
             Acoustic::Legacy(m) => {
                 let features = Tensor::new(
                     x.linguistic.rows(),
@@ -387,13 +512,13 @@ impl Synthesizer {
                             let vocoder = match &mut vocoder {
                                 Some(vocoder) => vocoder,
                                 slot @ None => slot.insert(PcmPackets::new(
-                                    &self.models.vocoder,
+                                    &models.vocoder,
                                     frames,
                                     style.tension,
                                     budget,
                                 )?),
                             };
-                            feed_vocoder(vocoder, physical, end, budget)
+                            feed_vocoder(vocoder, physical, end, budget, None)
                         },
                     )?;
                     streamed_pcm = vocoder.map(PcmPackets::finish).transpose()?;
@@ -423,14 +548,13 @@ impl Synthesizer {
                 } else {
                     None
                 };
-                let acoustic_features = self
-                    .models
+                let acoustic_features = models
                     .encoder
                     .acoustic_features(&x, edits.accent_codes.as_deref())?;
                 let acoustic_input = acoustic_features.as_ref().unwrap_or(&x.linguistic);
                 let mut pitch_input = acoustic_input.clone();
                 for t in 0..pitch_input.rows() {
-                    for flag in &self.models.encoder.format.slots[1..3] {
+                    for flag in &models.encoder.format.slots[1..3] {
                         pitch_input.row_mut(t)[flag + 2] = 0.0;
                     }
                 }
@@ -450,6 +574,20 @@ impl Synthesizer {
                     &mut decoder.noise_stream(),
                     budget,
                 )?;
+                if let Some(plan) = &mut learned
+                    && let Some(neutral) =
+                        self.neutral_pitch_controls(prepared, params, edits, &controls)?
+                {
+                    let reference = pitch.run_with_speaker(
+                        &pitch_input,
+                        &neutral,
+                        pitch_style,
+                        pitch_speaker,
+                        Some(&pitch_noise),
+                        budget,
+                    )?;
+                    plan.neutral_pitch = Some(decoder.pitch_hz(&reference)?);
+                }
                 let frames = pitch_noise.rows();
                 let packets = if publish_packets && (frames >= 1600 || first_frame != 0) {
                     match AcousticPackets::new(pitch, decoder) {
@@ -462,7 +600,7 @@ impl Synthesizer {
                 };
                 let (f0, physical) = if let Some(packets) = packets {
                     let mut vocoder = PcmPackets::new(
-                        &self.models.vocoder,
+                        &models.vocoder,
                         frames.checked_sub(first_frame).ok_or_else(|| {
                             invalid("acoustic playback starts after the sentence")
                         })?,
@@ -478,7 +616,9 @@ impl Synthesizer {
                         (&pitch_noise, &decoder_noise),
                         first_frame,
                         budget,
-                        |physical, end, budget| feed_vocoder(&mut vocoder, physical, end, budget),
+                        |physical, end, budget| {
+                            feed_vocoder(&mut vocoder, physical, end, budget, learned.as_mut())
+                        },
                     )?;
                     streamed_pcm = Some(vocoder.finish()?);
                     result
@@ -508,16 +648,19 @@ impl Synthesizer {
         };
         if streamed_pcm.is_none() {
             constrain_physical(&mut physical, bap);
-            mandarin.apply(physical.values_mut(), self.models.vocoder.forces_voicing());
+            mandarin.apply(physical.values_mut(), models.vocoder.forces_voicing());
+            if let Some(plan) = &learned {
+                plan.apply_full(&mut physical)?;
+            }
+        } else if let Some(plan) = &learned {
+            plan.restore_streamed(&mut physical)?;
         }
         let acoustic_elapsed = stage_elapsed().saturating_sub(streamed_vocoder_time);
         let mut pcm = match streamed_pcm {
             Some(pcm) => pcm,
-            None => {
-                self.models
-                    .vocoder
-                    .render_pcm(&physical, style.tension, budget, &mut publish)?
-            }
+            None => models
+                .vocoder
+                .render_pcm(&physical, style.tension, budget, &mut publish)?,
         };
         for t in 0..pcm.rows() {
             let sample = &mut pcm.row_mut(t)[0];
@@ -558,7 +701,10 @@ impl Synthesizer {
             &prepared.encoded,
             &prepared.prosody,
             controls,
-            self.models.encoder.mandarin_without_tones(),
+            self.native()
+                .ok()
+                .and_then(|models| models.encoder.mandarin_without_tones())
+                .filter(|_| prepared.contour.is_none()),
             first_frame,
         )
     }
@@ -582,6 +728,7 @@ fn prepare_controls(
     period: f32,
     params: &Parameters,
     edits: &Edits,
+    measured_pitch_deviation: Option<f64>,
 ) -> Result<Controls> {
     let n = x.linguistic.rows();
     if predicted.rows() != n || predicted.cols() != 3 || !period.is_finite() || period <= 0.0 {
@@ -654,7 +801,7 @@ fn prepare_controls(
                 "native editor default silence requires a 5-ms BOS silence phone",
             ));
         }
-        let leading_seconds = f32::from_bits(0x3d4c_cccd);
+        let leading_seconds = EDITOR_LEADING_SECONDS;
         frames[0] = (f64::from(leading_seconds) / f64::from(period) + 0.5).floor() as f32;
         seconds[0] = leading_seconds;
     }
@@ -699,8 +846,8 @@ fn prepare_controls(
         .map(|v| (f64::from(*v) - mean).powi(2))
         .sum::<f64>()
         / slots as f64;
-    if variance > 0.0 {
-        let deviation = variance.sqrt();
+    let deviation = measured_pitch_deviation.unwrap_or_else(|| variance.sqrt());
+    if deviation > 0.0 {
         let last = slots.saturating_sub(1);
         for (i, v) in user.iter_mut().enumerate() {
             let z = if i > 0 && i < last {

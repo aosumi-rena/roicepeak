@@ -197,11 +197,9 @@ impl EditorApp {
             if !(start..end).contains(&self.playhead) {
                 self.playhead = start;
             }
-        } else if self
-            .playback
-            .as_ref()
-            .is_some_and(|source| self.playhead >= source.duration())
-        {
+        } else if self.playback.as_ref().is_some_and(|source| {
+            source.final_samples().is_some() && self.playhead >= source.duration()
+        }) {
             self.playhead = 0.0;
         }
         if self.discard_uncovered_playback() {
@@ -211,7 +209,12 @@ impl EditorApp {
         match self.playback_scope {
             Scope::Project => {
                 self.player.full_range();
-                if self.playhead >= self.player.duration() {
+                if self
+                    .playback
+                    .as_ref()
+                    .is_none_or(|source| source.final_samples().is_some())
+                    && self.playhead >= self.player.duration()
+                {
                     self.playhead = 0.0;
                 }
                 self.player.seek_at_or_after(self.playhead);
@@ -331,20 +334,33 @@ impl EditorApp {
             self.playback_pending = false;
             let applied = result.and_then(|source| {
                 let dictionary = self.dictionary_snapshot()?;
-                let updated = match crate::app::preparation_ui::apply(
-                    &self.project,
-                    &dictionary,
-                    &source.plan,
-                ) {
-                    Ok(updated) => updated,
-                    Err(error) => {
+                if let Some(serial) = source.serial() {
+                    if !self.project.same_content(&serial.request.project)
+                        || !dictionary.same(&serial.request.user_dictionary)
+                    {
                         source.cancel();
-                        return Err(error);
+                        return Err("Playback source snapshot no longer matches".into());
                     }
-                };
+                    self.playback_guide.replace(&[]);
+                    self.rendered_blocks.clear();
+                    self.query_basis_current = false;
+                    self.apply_playback_prefix(&source)?;
+                    self.retime_control_seek();
+                    self.playback_generation = source.generation;
+                    self.playback = Some(source);
+                    return self.resume_prepared_playback();
+                }
+                let plan = source.complete_plan().ok_or("Missing playback plan")?;
+                let updated =
+                    match crate::app::preparation_ui::apply(&self.project, &dictionary, plan) {
+                        Ok(updated) => updated,
+                        Err(error) => {
+                            source.cancel();
+                            return Err(error);
+                        }
+                    };
                 let duration = source.duration();
-                self.rendered_blocks = source
-                    .plan
+                self.rendered_blocks = plan
                     .blocks
                     .iter()
                     .filter(|block| block.duration > 0.0)
@@ -357,7 +373,7 @@ impl EditorApp {
                     .collect();
                 self.project = updated;
                 self.query_basis_current = true;
-                self.playback_guide.replace(&source.plan.blocks);
+                self.playback_guide.replace(&plan.blocks);
                 self.retime_control_seek();
                 self.playback_generation = source.generation;
                 self.playhead = self.playhead.min(duration);
@@ -371,7 +387,19 @@ impl EditorApp {
                 self.error = Some(error);
             }
         }
-        if let Some(source) = &self.playback {
+        if let Some(source) = self.playback.clone() {
+            if source.serial().is_some() && !source.cancelled() && source.failure().is_none() {
+                if let Err(error) = self.apply_playback_prefix(&source) {
+                    self.player.pause();
+                    source.cancel();
+                    self.transport = Transport::Paused;
+                    self.error = Some(error);
+                    return;
+                }
+                if source.final_samples().is_none() {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(40));
+                }
+            }
             if let Some(error) = source.take_error() {
                 if self.recover_voice_catalog(&error) {
                     return;
@@ -388,5 +416,49 @@ impl EditorApp {
                 .into();
             }
         }
+    }
+
+    fn apply_playback_prefix(
+        &mut self,
+        source: &crate::app::render::Playback,
+    ) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        if source.shown_complete.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let serial = source
+            .serial()
+            .ok_or("Missing sequential playback source")?;
+        let mut i = source.shown_blocks.load(Ordering::Relaxed);
+        while let Some(prepared) = serial.blocks.get(i).and_then(|b| b.get()) {
+            let block = self
+                .project
+                .blocks
+                .get_mut(i)
+                .ok_or("Playback block disappeared")?;
+            if *block != serial.request.project.blocks[i] || block.id != prepared.id {
+                return Err("Playback block changed during preparation".into());
+            }
+            block.timestamp = prepared.start;
+            block.segments = prepared.segments.clone();
+            block.sentences = prepared.sentences.clone();
+            block.sentence_serial = block
+                .sentence_serial
+                .max(block.sentences.iter().map(|s| s.id).max().unwrap_or(0));
+            if prepared.duration > 0.0 {
+                self.rendered_blocks.insert(
+                    block.id,
+                    (prepared.start, prepared.start + prepared.duration),
+                );
+                self.playback_guide.extend(std::slice::from_ref(prepared));
+            }
+            i += 1;
+            source.shown_blocks.store(i, Ordering::Relaxed);
+        }
+        if source.final_samples().is_some() && i == serial.blocks.len() {
+            self.query_basis_current = true;
+            source.shown_complete.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 }

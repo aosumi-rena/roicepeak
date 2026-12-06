@@ -1,5 +1,5 @@
 use crate::app::catalog::Catalog;
-use roicepeak::{graph::Budget, manifest::Manifest, phonemes};
+use roicepeak::{graph::Budget, phonemes};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -49,17 +49,30 @@ pub(super) fn render(catalog: &Catalog, args: &[OsString]) -> Result<(), String>
         "controls",
         "pitch",
         "physical",
+        "envelope",
+        "attention",
+        "attention_blocks",
+        "attention_values",
+        "latent",
+        "semantic_codes",
+        "query_f0",
         "pcm",
     ];
     if expected.iter().any(|stage| output(stage).exists()) {
         return Err("A stage output already exists".into());
     }
-    let manifest =
-        Manifest::from_resources(&voice.binding.resources).map_err(|error| error.to_string())?;
-    let mut budget = Budget {
-        multiply_adds: 100_000_000_000,
-        output_elements: 512 * 1024 * 1024,
-    };
+    let manifest = voice
+        .binding
+        .resources
+        .load(None)
+        .map_err(|error| error.to_string())?;
+    let mut budget = manifest.synth.inference_budget(
+        &tokens,
+        Budget {
+            multiply_adds: 100_000_000_000,
+            output_elements: 512 * 1024 * 1024,
+        },
+    );
     let started = Instant::now();
     let mut rendered = manifest
         .render(&tokens, &mut budget)

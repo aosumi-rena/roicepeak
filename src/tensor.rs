@@ -1,4 +1,6 @@
 use crate::{Result, invalid};
+#[allow(unsafe_code)]
+pub(crate) mod product;
 
 pub const MAX_ELEMENTS: usize = 16 * 1024 * 1024;
 pub const MAX_FILE_BYTES: usize = MAX_ELEMENTS * 4 + 12;
@@ -34,8 +36,19 @@ impl Tensor {
     pub fn cols(&self) -> usize {
         self.cols
     }
+    pub fn into_column(mut self) -> Result<Self> {
+        if self.rows != 1 && self.cols != 1 {
+            return Err(invalid("Expected a vector"));
+        }
+        self.rows = self.values.len();
+        self.cols = 1;
+        Ok(self)
+    }
     pub fn values(&self) -> &[f32] {
         &self.values
+    }
+    pub(crate) fn into_values(self) -> Vec<f32> {
+        self.values
     }
     pub(crate) fn values_mut(&mut self) -> &mut [f32] {
         &mut self.values

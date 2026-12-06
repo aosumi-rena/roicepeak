@@ -1,56 +1,201 @@
-use super::{Syllable, Words, numbers, phone, silence};
+use super::{Language, Syllable, Words, english_loan_words, numbers, phone, silence};
 use crate::{Result, invalid};
+use std::ops::Range;
 use std::{collections::HashMap, sync::OnceLock};
 
 struct Lexicon {
     entries: HashMap<&'static str, &'static str>,
-    longest: usize,
+    lengths: HashMap<char, usize>,
 }
 
-fn lookup(text: &str) -> Option<(&str, &'static str)> {
+pub(crate) fn lookup(text: &str) -> Option<(&str, &'static str)> {
+    lookup_with(text, None)
+}
+
+fn lookup_with<'a>(
+    text: &'a str,
+    loan_reading: Option<&dyn Fn(&str) -> bool>,
+) -> Option<(&'a str, &'static str)> {
     static LEXICON: OnceLock<Lexicon> = OnceLock::new();
     let lexicon = LEXICON.get_or_init(|| {
         let entries: HashMap<_, _> = include_str!("../../assets/jyutping.tsv")
             .lines()
+            .chain(include_str!("../../assets/jyutping-expressions.tsv").lines())
             .filter_map(|line| line.split_once('\t'))
             .collect();
-        let longest = entries
-            .keys()
-            .map(|word| word.chars().count())
-            .max()
-            .unwrap_or(0);
-        Lexicon { entries, longest }
-    });
-    let mut end = text
-        .char_indices()
-        .nth(lexicon.longest)
-        .map_or(text.len(), |(i, _)| i);
-    while end > 0 {
-        let word = &text[..end];
-        if let Some(&reading) = lexicon.entries.get(word) {
-            return Some((word, reading));
+        let mut lengths = HashMap::<_, usize>::new();
+        for word in entries.keys() {
+            let mut chars = word.chars();
+            if let Some(first) = chars.next() {
+                let length = lengths.entry(first).or_default();
+                *length = (*length).max(chars.count() + 1);
+            }
         }
-        end -= word.chars().next_back()?.len_utf8();
+        Lexicon { entries, lengths }
+    });
+    let first = folded(text.chars().next()?);
+    let length = *lexicon.lengths.get(&first)?;
+    let mut key = String::new();
+    let mut matched = None;
+    for (offset, ch) in text.char_indices().take(length) {
+        let last = folded(ch);
+        key.push(last);
+        let end = offset + ch.len_utf8();
+        if let Some(&reading) = lexicon.entries.get(key.as_str()) {
+            let next = text[end..].chars().next();
+            if !(last.is_ascii_alphanumeric() && next.is_some_and(super::english::continues_word))
+                && loan_reading.is_none_or(|accept| {
+                    !key.bytes().any(|b| b.is_ascii_alphabetic()) || accept(reading)
+                })
+            {
+                matched = Some((&text[..end], reading));
+            }
+        }
     }
-    None
+    matched
+}
+
+fn folded(ch: char) -> char {
+    super::english::ascii_form(ch).to_ascii_lowercase()
 }
 
 pub(super) fn words(text: &str) -> Result<Words> {
+    scan(text, None)
+}
+
+pub(super) fn scan(text: &str, english_words: Option<&mut Vec<usize>>) -> Result<Words> {
+    scan_with(text, english_words, None)
+}
+
+pub(crate) fn loan_words(
+    text: &str,
+    syllables: &[Syllable],
+    supported: impl Fn(&Syllable) -> bool,
+) -> Result<Option<Vec<(Range<usize>, Vec<Syllable>, Language)>>> {
+    if !text.chars().any(|ch| folded(ch).is_ascii_alphabetic()) || syllables.iter().all(&supported)
+    {
+        return Ok(None);
+    }
+    if let Some(words) = english_loan_words(text) {
+        return Ok(Some(
+            words
+                .into_iter()
+                .map(|(r, s)| (r, s, Language::English))
+                .collect(),
+        ));
+    }
+    let mut english = Vec::new();
+    let accept = |r: &str| {
+        edit_reading(r).is_some_and(|reading| {
+            !reading.is_empty()
+                && reading.iter().all(&supported)
+                && syllables.windows(reading.len()).any(|span| {
+                    span.iter()
+                        .zip(&reading)
+                        .all(|(old, new)| old.reading == new.reading)
+                })
+        })
+    };
+    let words = scan_with(text, Some(&mut english), Some(&accept))?;
+    if english.is_empty() {
+        return Ok(None);
+    }
+    let mut english = english.into_iter().peekable();
+    let parts = words
+        .into_iter()
+        .enumerate()
+        .map(|(i, (range, syllables))| {
+            let lang = if english.next_if_eq(&i).is_some() {
+                Language::English
+            } else {
+                Language::Cantonese
+            };
+            (range, syllables, lang)
+        })
+        .collect();
+    Ok(Some(parts))
+}
+
+fn scan_with(
+    text: &str,
+    mut english_words: Option<&mut Vec<usize>>,
+    loan_reading: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Words> {
     let mut words = Vec::new();
     let mut start = 0;
     while let Some(ch) = text[start..].chars().next() {
         let rest = &text[start..];
         let mut end = start + ch.len_utf8();
-        if ch.is_whitespace() {
+        if ch.is_whitespace()
+            || english_words.is_some()
+                && matches!(
+                    ch,
+                    '"' | '\''
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '「'
+                        | '」'
+                        | '『'
+                        | '』'
+                        | '《'
+                        | '》'
+                        | '〈'
+                        | '〉'
+                        | '('
+                        | ')'
+                        | '（'
+                        | '）'
+                        | '['
+                        | ']'
+                        | '【'
+                        | '】'
+                )
+        {
             start = end;
             continue;
         }
-        if ch.is_ascii_alphabetic() {
-            let (length, syllable) = explicit(rest).ok_or_else(|| {
-                invalid(format!("Expected tone-numbered Jyutping at byte {start}"))
-            })?;
+        if let Some((word, reading)) = lookup_with(rest, loan_reading) {
+            end = start + word.len();
+            let syllables = edit_reading(reading)
+                .ok_or_else(|| invalid(format!("Invalid dictionary pronunciation for {word}")))?;
+            if word.chars().count() == 1 || word.chars().any(|ch| folded(ch).is_ascii_alphabetic())
+            {
+                words.push((start..end, syllables));
+            } else {
+                for ((offset, ch), syllable) in word.char_indices().zip(syllables) {
+                    let from = start + offset;
+                    words.push((from..from + ch.len_utf8(), vec![syllable]));
+                }
+            }
+        } else if ch.is_ascii_alphabetic()
+            && let Some((length, syllable)) = explicit(rest)
+        {
             end = start + length;
             words.push((start..end, vec![syllable]));
+        } else if let Some(indices) = english_words.as_deref_mut()
+            && let Some((length, syllables)) = super::english::embedded_word(text, start)
+            && !rest[length..].starts_with(|c: char| folded(c).is_ascii_digit())
+        {
+            indices.push(words.len());
+            end = start + length;
+            words.push((start..end, syllables));
+        } else if ch.is_ascii_alphabetic() {
+            return Err(invalid(format!(
+                "Expected tone-numbered Jyutping at byte {start}"
+            )));
+        } else if let Some((length, reading)) = english_words
+            .as_ref()
+            .and_then(|_| numbers::date_or_fraction(text, start))
+            .or_else(|| super::clock::cantonese(rest))
+        {
+            end = start + length;
+            let syllables = self::words(&reading)?
+                .into_iter()
+                .flat_map(|(_, syllables)| syllables)
+                .collect();
+            words.push((start..end, syllables));
         } else if let Some(number) = numbers::scan(text, start) {
             end = start + number.end;
             let year = number.integer.len() == 4
@@ -60,23 +205,16 @@ pub(super) fn words(text: &str) -> Result<Words> {
                 && !text[..start].trim_end().ends_with('第')
                 && text[end..].starts_with('年');
             let expanded = numbers::chinese_text(&number, year);
-            let syllables = self::words(&expanded)?
-                .into_iter()
-                .flat_map(|(_, syllables)| syllables)
-                .collect();
-            words.push((start..end, syllables));
-        } else if let Some((word, reading)) = lookup(rest) {
-            end = start + word.len();
-            let mut syllables = edit_reading(reading)
-                .ok_or_else(|| invalid(format!("Invalid dictionary pronunciation for {word}")))?;
-            if word.chars().count() == 1 {
-                words.push((start..end, syllables));
-            } else {
-                for ((offset, ch), syllable) in word.char_indices().zip(syllables.drain(..)) {
-                    let from = start + offset;
-                    words.push((from..from + ch.len_utf8(), vec![syllable]));
-                }
+            let mut syllables = Vec::new();
+            for ch in expanded.chars() {
+                let mut bytes = [0; 4];
+                let unit = ch.encode_utf8(&mut bytes);
+                let (_, syllable) = lookup(unit)
+                    .and_then(|(_, reading)| explicit(reading))
+                    .ok_or_else(|| invalid(format!("No Cantonese numeral reading for {ch}")))?;
+                syllables.push(syllable);
             }
+            words.push((start..end, syllables));
         } else if ch.is_alphanumeric() {
             return Err(invalid(format!(
                 "No Cantonese reading for {ch} at byte {start}"

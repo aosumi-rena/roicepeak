@@ -5,6 +5,7 @@ use crate::app::{
     i18n::{Locale, tr},
 };
 use eframe::egui::{self, Rect, Sense};
+use roicepeak::{phonemes::Token, speech_frontend::Language};
 
 use crate::app::native_menu as menu;
 
@@ -23,6 +24,7 @@ pub(super) fn word(
     rect: Rect,
     mode: Mode,
     enabled: bool,
+    semantic: bool,
     locale: Locale,
 ) -> bool {
     let id = ui
@@ -31,6 +33,9 @@ pub(super) fn word(
     let anchor = ui.interact(rect, id.with("anchor"), Sense::hover());
     let open = (ui.rect_contains_pointer(rect) && ui.input(|i| i.pointer.secondary_clicked()))
         .then_some(egui::SetOpenCommand::Bool(true));
+    if open.is_none() && !egui::Popup::is_id_open(ui.ctx(), id) {
+        return false;
+    }
     let lane = match mode {
         Mode::Accent => Kind::Accent,
         Mode::Intonation => Kind::Intonation,
@@ -62,9 +67,51 @@ pub(super) fn word(
             enabled: enabled && editable,
         }
     });
-    let Some(index) = menu::show(ui, &anchor, id, open, &rows) else {
+    let english = Language::from_name(&block.narrator.language)
+        .filter(|base| semantic && enabled && base.token_id() == word.language)
+        .and_then(|base| base.english_loan_reading(&word.text));
+    let label = english
+        .as_ref()
+        .map(|_| tr(locale, "英語の読みを使う", "Use English Pronunciation"));
+    let Some(index) = menu::show(ui, &anchor, id, open, &rows, label) else {
         return false;
     };
+    if index == actions.len() {
+        let Some(sentence) = block
+            .sentences
+            .get_mut(word.sentence_index)
+            .filter(|s| s.id == word.sentence_id && s.text == s.query.text)
+        else {
+            return false;
+        };
+        let Some(((current, baseline), syllables)) = sentence
+            .words
+            .get_mut(word.token)
+            .zip(sentence.query.raw.get(word.token))
+            .zip(english)
+        else {
+            return false;
+        };
+        if !sentence
+            .query
+            .controlled
+            .get(word.token)
+            .is_some_and(|q| current.matches_query(q))
+        {
+            return false;
+        }
+        let reading = Token {
+            text: current.surface.clone(),
+            pos: current.pos,
+            language: Language::English.token_id(),
+            syllables,
+        };
+        let changed = current.replace_reading(baseline, &reading);
+        if changed {
+            block.segments.clear();
+        }
+        return changed;
+    }
     let (kind, all) = actions[index];
     let mut changed = false;
     for (sentence_index, sentence) in block.sentences.iter_mut().enumerate() {
@@ -118,13 +165,7 @@ fn reset(current: &mut state::WordState, baseline: Option<&state::WordState>, ki
             return baseline.is_some_and(|baseline| current.reset_reading(baseline));
         }
         Kind::Duration => {
-            let changed = current.morae.iter().any(|m| {
-                m.phones.iter().any(|p| {
-                    state::duration_phone(current.language, &p.symbol, p.nucleus)
-                        && (p.duration.mode != state::DurationMode::Relative
-                            || p.duration.value != 1.0)
-                })
-            });
+            let changed = current.has_duration_edits();
             current.reset_duration();
             return changed;
         }
@@ -154,12 +195,7 @@ fn reset(current: &mut state::WordState, baseline: Option<&state::WordState>, ki
 fn edited(word: &state::WordState, kind: Kind) -> bool {
     match kind {
         Kind::Reading => word.pronunciation_edited,
-        Kind::Duration => word.morae.iter().any(|m| {
-            m.phones.iter().any(|p| {
-                state::duration_phone(word.language, &p.symbol, p.nucleus)
-                    && p.duration.value != 1.0
-            })
-        }),
+        Kind::Duration => word.has_duration_edits(),
         Kind::Intonation => word.morae.iter().any(|m| m.intonation_delta != 0.0),
         Kind::Accent => word.morae.iter().any(|m| m.accent_edited),
     }

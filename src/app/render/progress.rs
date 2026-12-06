@@ -17,7 +17,6 @@ use std::{
 struct Unit {
     block: u64,
     sentence: SentenceRef,
-    duration: f64,
     samples: usize,
     model: Arc<[Stamp]>,
     dictionary: Arc<[Stamp]>,
@@ -83,7 +82,6 @@ impl ProgressBasis {
             units.push(Unit {
                 block: unit.block,
                 sentence: unit.sentence.clone(),
-                duration: unit.duration,
                 samples: samples.round() as usize,
                 model: Arc::clone(&model),
                 dictionary: Arc::clone(dictionary),
@@ -122,9 +120,9 @@ impl ProgressBasis {
         };
         for block in &self.prepared.source.blocks[indices] {
             let range = self.groups.get(&block.id).cloned().unwrap_or(0..0);
-            let durations: Vec<_> = self.units[range.clone()]
+            let samples: Vec<_> = self.units[range.clone()]
                 .iter()
-                .map(|u| u.duration)
+                .map(|u| u.samples)
                 .collect();
             let mut reset;
             let placed_block = if selected.is_some() {
@@ -136,14 +134,14 @@ impl ProgressBasis {
             } else {
                 block
             };
-            let placed = planner.append(placed_block, &durations)?;
+            let placed = planner.append(placed_block, &samples)?;
             entries.extend(
                 range
                     .zip(placed.sentences)
                     .map(|(index, p)| (index, p.sample_start)),
             );
         }
-        Ok((entries, planner.sample_count()?))
+        Ok((entries, planner.sample_count()))
     }
 
     pub fn samples(&self, selected: Option<u64>) -> Result<usize, String> {

@@ -450,6 +450,10 @@ impl AcousticDecoder {
         concatenate(&[expanded, position, &pitch_bank, &speaker, &style], budget)
     }
 
+    pub(crate) fn pitch_hz(&self, pitch: &Tensor) -> Result<Tensor> {
+        self.normalizer.channels(1..2)?.denormalize(pitch)
+    }
+
     fn physical(
         &self,
         pitch: &Tensor,

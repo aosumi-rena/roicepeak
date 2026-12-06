@@ -117,6 +117,9 @@ pub(in crate::app::render) fn prepared(value: &PreparedUnit) -> usize {
         vector(&key.token_signature),
         vector(&key.weights),
         key.predict.as_ref().map_or(0, |rows| nested(rows, vector)),
+        key.semantic_lexical_fallback
+            .as_ref()
+            .map_or(0, |rows| nested(rows, vector)),
         key.accent_codes.as_ref().map_or(0, vector),
     ])
 }

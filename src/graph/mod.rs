@@ -1,5 +1,6 @@
 mod affine;
 mod attention;
+mod cancellation;
 mod conditional;
 mod convolution;
 mod filterbank;
@@ -7,6 +8,7 @@ pub(crate) mod generated_activation;
 mod matrix_storage;
 mod normalization;
 mod parallel;
+pub(crate) use parallel::FallibleRows;
 pub mod profiling;
 mod recurrent;
 pub(crate) mod streaming;
@@ -21,6 +23,7 @@ use crate::{
 };
 pub use affine::Affine;
 use attention::Attention;
+pub use cancellation::with_cancellation;
 use conditional::{Conditional, Gated};
 use convolution::Convolution;
 use filterbank::Filterbank;
@@ -63,7 +66,15 @@ impl Default for Budget {
     }
 }
 impl Budget {
+    pub(crate) fn semantic() -> Self {
+        Self {
+            multiply_adds: 6_000_000_000_000,
+            output_elements: 12 * 1024 * 1024 * 1024,
+        }
+    }
+
     pub(crate) fn spend(&mut self, macs: usize, elements: usize) -> Result<()> {
+        cancellation::check()?;
         self.multiply_adds = self
             .multiply_adds
             .checked_sub(macs)

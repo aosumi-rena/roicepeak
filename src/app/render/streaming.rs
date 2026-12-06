@@ -30,7 +30,9 @@ struct Prefix {
 
 pub struct Playback {
     pub generation: u64,
-    pub plan: Arc<PreparedProject>,
+    plan: Source,
+    pub(crate) shown_blocks: AtomicUsize,
+    pub(crate) shown_complete: AtomicBool,
     initial_sample: usize,
     initial_read: AtomicBool,
     units: Vec<Unit>,
@@ -41,6 +43,11 @@ pub struct Playback {
     cancelled: AtomicBool,
     failure: OnceLock<String>,
     error_taken: AtomicBool,
+}
+
+enum Source {
+    Fixed(Arc<PreparedProject>),
+    Serial(Arc<super::serial::Serial>),
 }
 
 impl Playback {
@@ -80,9 +87,33 @@ impl Playback {
                 prefix: Mutex::new(Prefix::default()),
             })
             .collect();
-        Ok(Arc::new(Self {
+        Ok(Self::create(
+            Source::Fixed(plan),
+            generation,
+            wake,
+            initial_sample,
+            units,
+        ))
+    }
+    pub(super) fn sequential(
+        serial: Arc<super::serial::Serial>,
+        generation: u64,
+        wake: SyncSender<()>,
+    ) -> Arc<Self> {
+        Self::create(Source::Serial(serial), generation, wake, 0, Vec::new())
+    }
+    fn create(
+        plan: Source,
+        generation: u64,
+        wake: SyncSender<()>,
+        initial_sample: usize,
+        units: Vec<Unit>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
             generation,
             plan,
+            shown_blocks: AtomicUsize::new(0),
+            shown_complete: AtomicBool::new(false),
             initial_sample,
             initial_read: AtomicBool::new(false),
             units,
@@ -93,10 +124,40 @@ impl Playback {
             cancelled: AtomicBool::new(false),
             failure: OnceLock::new(),
             error_taken: AtomicBool::new(false),
-        }))
+        })
+    }
+    pub(super) fn fixed_plan(&self) -> &PreparedProject {
+        match &self.plan {
+            Source::Fixed(plan) => plan,
+            Source::Serial(_) => unreachable!("Fixed-plan playback worker required"),
+        }
+    }
+    pub(crate) fn serial(&self) -> Option<&super::serial::Serial> {
+        match &self.plan {
+            Source::Fixed(_) => None,
+            Source::Serial(s) => Some(s),
+        }
+    }
+    pub(crate) fn final_samples(&self) -> Option<usize> {
+        match &self.plan {
+            Source::Fixed(p) => Some(p.samples),
+            Source::Serial(s) => s.length.get().copied(),
+        }
+    }
+    pub(crate) fn available_samples(&self) -> usize {
+        match &self.plan {
+            Source::Fixed(p) => p.samples,
+            Source::Serial(s) => s.known.load(Ordering::Acquire),
+        }
+    }
+    pub(crate) fn complete_plan(&self) -> Option<&PreparedProject> {
+        match &self.plan {
+            Source::Fixed(p) => Some(p),
+            Source::Serial(_) => None,
+        }
     }
     pub fn duration(&self) -> f64 {
-        self.plan.samples as f64 / f64::from(SAMPLE_RATE)
+        self.available_samples() as f64 / f64::from(SAMPLE_RATE)
     }
     pub(super) fn seek_target(&self, index: usize) -> usize {
         let range = self.sample_range(index);
@@ -108,7 +169,11 @@ impl Playback {
     }
 
     pub(crate) fn covers_seek(&self, seconds: f64) -> bool {
-        let frame = crate::app::audio::seek_sample(seconds, SAMPLE_RATE, self.plan.samples, true);
+        if let Some(s) = self.serial() {
+            return s.length.get().is_some() || seconds == 0.0;
+        }
+        let frame =
+            crate::app::audio::seek_sample(seconds, SAMPLE_RATE, self.fixed_plan().samples, true);
         if frame < self.initial_sample {
             return self.units.iter().enumerate().all(|(index, unit)| {
                 let range = self.sample_range(index);
@@ -152,13 +217,16 @@ impl Playback {
             .store(samples.unwrap_or(0), Ordering::Release);
     }
     pub fn ready_units(&self) -> usize {
+        if let Some(s) = self.serial() {
+            return s.ready_units.load(Ordering::Acquire);
+        }
         self.units
             .iter()
             .filter(|unit| unit.pcm.get().is_some())
             .count()
     }
     pub fn total_units(&self) -> usize {
-        self.units.len()
+        self.serial().map_or(self.units.len(), |s| s.units)
     }
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Acquire)
@@ -170,11 +238,14 @@ impl Playback {
         }
     }
     pub fn failure(&self) -> Option<&str> {
-        self.failure.get().map(String::as_str)
+        self.failure
+            .get()
+            .or_else(|| self.serial().and_then(|s| s.error.get()))
+            .map(String::as_str)
     }
     pub fn take_error(&self) -> Option<String> {
-        let error = self.failure.get()?;
-        (!self.error_taken.swap(true, Ordering::AcqRel)).then(|| error.clone())
+        let error = self.failure()?;
+        (!self.error_taken.swap(true, Ordering::AcqRel)).then(|| error.to_owned())
     }
     pub(super) fn fail(&self, error: String) {
         let _ = self.failure.set(error);
@@ -216,7 +287,7 @@ impl Playback {
         Ok(())
     }
     fn sample_range(&self, index: usize) -> std::ops::Range<usize> {
-        let unit = &self.plan.units[index];
+        let unit = &self.fixed_plan().units[index];
         let storage = &self.units[index];
         let samples = if let Some(pcm) = storage.pcm.get() {
             pcm.start + pcm.samples.len()
@@ -458,12 +529,15 @@ impl Playback {
         if let Some(error) = self.failure() {
             return Err(error.into());
         }
-        if start > end || end > self.plan.samples {
+        if let Some(serial) = self.serial() {
+            return serial.window(start, end);
+        }
+        if start > end || end > self.fixed_plan().samples {
             return Err("Playback source window is outside the project".into());
         }
         self.demand(start, end.saturating_add(SAMPLE_RATE as usize));
         let mut output = vec![0.0; end - start];
-        for (index, unit) in self.plan.units.iter().enumerate() {
+        for (index, unit) in self.fixed_plan().units.iter().enumerate() {
             let first = start.max(unit.sample_start);
             let last = end.min(self.sample_range(index).end);
             if first >= last {

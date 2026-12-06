@@ -1,4 +1,4 @@
-use super::{Models, Synthesizer};
+use super::{Models, Provider, Synthesizer};
 use crate::{
     Result,
     acoustic::LegacyAcoustic,
@@ -12,7 +12,7 @@ use crate::{
     stylebook::{Offsets, Stylebook, speaker_vector, split_speakers},
     vocoder::Vocoder,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{borrow::Borrow, collections::BTreeSet, sync::Arc};
 
 pub(super) enum Acoustic {
     Legacy(LegacyAcoustic),
@@ -29,7 +29,7 @@ pub(super) struct CompiledModels {
     pub(super) style_layout: Option<StyleLayout>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ModelMemory([(usize, usize); 3]);
 
 impl ModelMemory {
@@ -37,12 +37,12 @@ impl ModelMemory {
         m::sum(self.0.map(|(_, bytes)| bytes))
     }
 
-    pub fn retained_bytes<'a>(models: impl IntoIterator<Item = &'a Self>) -> usize {
+    pub fn retained_bytes<M: Borrow<Self>>(models: impl IntoIterator<Item = M>) -> usize {
         let mut seen = BTreeSet::new();
         m::sum(
             models
                 .into_iter()
-                .flat_map(|model| model.0)
+                .flat_map(|model| model.borrow().0)
                 .filter_map(|(allocation, bytes)| seen.insert(allocation).then_some(bytes)),
         )
     }
@@ -56,6 +56,55 @@ pub(crate) struct VoiceNodes<'a, 'b> {
 }
 
 impl Synthesizer {
+    pub(crate) fn standalone(
+        voice: crate::rnni::VoiceModels,
+        languages: Vec<crate::speech_frontend::Language>,
+    ) -> Result<Self> {
+        let (Some(duration), Some(acoustic)) = (&voice.duration, &voice.acoustic) else {
+            return Err(invalid(
+                "Standalone RNNI voice requires duration and acoustic models",
+            ));
+        };
+        for language in &languages {
+            let key = crate::rnni::language_key(language.token_id())
+                .ok_or_else(|| invalid("Unknown RNNI language"))?;
+            if !duration.supports(key, &voice.speaker) || !acoustic.supports(key, &voice.speaker) {
+                return Err(invalid(format!(
+                    "RNNI models do not support {} for speaker {:?}",
+                    language.name(),
+                    voice.speaker
+                )));
+            }
+        }
+        if languages.is_empty() {
+            return Err(invalid("Standalone RNNI voice requires a spoken language"));
+        }
+        Ok(Self::neutral_voice(
+            Provider::Standalone(languages),
+            Some(voice),
+        ))
+    }
+
+    pub(crate) fn semantic(
+        voice: crate::rnni::SemanticVoice,
+        languages: Vec<crate::speech_frontend::Language>,
+    ) -> Self {
+        Self::neutral_voice(Provider::Semantic(Box::new(voice), languages), None)
+    }
+
+    fn neutral_voice(provider: Provider, neural: Option<crate::rnni::VoiceModels>) -> Self {
+        Self {
+            identity: Arc::new(()),
+            provider,
+            stylebook: Stylebook::neutral(),
+            speaker: 0,
+            speaker_im: Vec::new(),
+            speaker_accent: Vec::new(),
+            speaker_pitch: Vec::new(),
+            speaker_decoder: Vec::new(),
+            neural,
+        }
+    }
     pub fn compile(
         models: Models<'_, '_>,
         speaker: usize,
@@ -111,7 +160,7 @@ impl Synthesizer {
         custom_speaker: Option<&[f32]>,
     ) -> Result<Self> {
         Self::bind_models(
-            Arc::clone(&self.models),
+            Arc::clone(self.native()?),
             nodes,
             speaker,
             offsets,
@@ -170,18 +219,22 @@ impl Synthesizer {
         };
         Ok(Self {
             identity: Arc::new(()),
-            models,
+            provider: Provider::Native(models),
             stylebook,
             speaker,
             speaker_im: vector(nodes.intonation)?,
             speaker_accent: vector(nodes.accent)?,
             speaker_pitch,
             speaker_decoder,
+            neural: None,
         })
     }
 
     pub fn shares_models(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.models, &other.models)
+        match (&self.provider, &other.provider) {
+            (Provider::Native(a), Provider::Native(b)) => Arc::ptr_eq(a, b),
+            _ => std::ptr::eq(self, other),
+        }
     }
 
     pub fn model_bytes(&self) -> usize {
@@ -189,7 +242,20 @@ impl Synthesizer {
     }
 
     pub fn model_memory(&self) -> ModelMemory {
-        let models = &self.models;
+        self.shared_model_memory(true)
+    }
+
+    pub fn resident_model_memory(&self) -> ModelMemory {
+        self.shared_model_memory(false)
+    }
+
+    fn shared_model_memory(&self, reserve_context: bool) -> ModelMemory {
+        if let Provider::Semantic(voice, _) = &self.provider {
+            return ModelMemory([voice.context_allocation(reserve_context), (0, 0), (0, 0)]);
+        }
+        let Provider::Native(models) = &self.provider else {
+            return ModelMemory([(0, 0); 3]);
+        };
         let acoustic = match models.acoustic.as_ref() {
             Acoustic::Legacy(model) => model.estimated_bytes(),
             Acoustic::Modern(pitch, decoder) => {
@@ -215,6 +281,16 @@ impl Synthesizer {
             m::values(&self.speaker_accent),
             m::values(&self.speaker_pitch),
             m::values(&self.speaker_decoder),
+            match &self.provider {
+                Provider::Standalone(languages) => m::values(languages),
+                Provider::Semantic(voice, languages) => {
+                    voice.voice_bytes().saturating_add(m::values(languages))
+                }
+                Provider::Native(_) => 0,
+            },
+            self.neural
+                .as_ref()
+                .map_or(0, crate::rnni::VoiceModels::estimated_bytes),
         ])
     }
 

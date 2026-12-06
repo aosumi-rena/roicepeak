@@ -3,6 +3,7 @@ use std::ops::Range;
 
 pub(super) fn shorten_neutral(
     encoded: &Encoded,
+    prosody: &Tensor,
     language: usize,
     period: f32,
     durations: &mut [f32],
@@ -15,7 +16,7 @@ pub(super) fn shorten_neutral(
         let nucleus = (first..end).find(|&index| {
             encoded.nucleus[index] && encoded.linguistic.row(index)[1] == language as f32
         });
-        match nucleus.map(|index| (index, encoded.codes[index])) {
+        match nucleus.map(|index| (index, prosody.row(index)[0] as u32)) {
             Some((_, 0x3001..=0x3004)) => preceding_tone = true,
             Some((index, 0x3000)) if preceding_tone => {
                 for duration in &mut durations[index..end] {
@@ -29,6 +30,10 @@ pub(super) fn shorten_neutral(
         }
         first = end;
     }
+}
+
+pub(super) fn has_tones(prosody: &Tensor) -> bool {
+    (0..prosody.rows()).any(|row| matches!(prosody.row(row)[0] as u32, 0x3001..=0x3004))
 }
 
 struct Syllable {
@@ -55,10 +60,7 @@ impl Contour {
     ) -> Self {
         let mut syllables = Vec::new();
         if let Some(language) = mandarin
-            && encoded
-                .codes
-                .iter()
-                .any(|&code| matches!(code, 0x3001..=0x3004))
+            && has_tones(prosody)
         {
             let mut phone = 0;
             let mut frame = 0;
@@ -73,7 +75,7 @@ impl Contour {
                         tone = prosody.row(index)[0] as u32;
                     }
                 }
-                if start < frame && matches!(tone, 0x3001..=0x3004) {
+                if start < frame && matches!(tone, 0x3000..=0x3004) {
                     syllables.push(Syllable {
                         frames: start..frame,
                         tone,
@@ -100,11 +102,17 @@ impl Contour {
         if self.frame < part.frames.start {
             return self.frame;
         }
-        self.next
-            .checked_sub(1)
-            .and_then(|previous| self.syllables.get(previous))
-            .filter(|previous| previous.frames.end == part.frames.start)
-            .map_or(part.frames.start, |previous| previous.frames.start)
+        let mut start = part.frames.start;
+        for previous in self.syllables[..self.next].iter().rev() {
+            if previous.frames.end != start {
+                break;
+            }
+            start = previous.frames.start;
+            if previous.frames.len() > 1 {
+                break;
+            }
+        }
+        start
     }
 
     pub(super) fn apply(&mut self, physical: &mut [f32], force_voiced: bool) {
@@ -129,12 +137,16 @@ impl Contour {
                 following.is_some_and(|next| matches!(next.tone, 0x3001 | 0x3002 | 0x3004));
             if row[1] > 0.0 {
                 let raw = row[1].log2();
-                let anchor = *self.anchor.get_or_insert(raw);
                 if force_voiced || row[0] >= 0.5 {
+                    let anchor = *self.anchor.get_or_insert(raw);
                     let phase = (frame - part.frames.start) as f32 / part.frames.len() as f32;
-                    let target = anchor
-                        + (raw - anchor) * 0.25
-                        + semitones(part.tone, phase, half_third) / 12.0;
+                    let target = if part.tone == 0x3000 {
+                        raw
+                    } else {
+                        anchor
+                            + (raw - anchor) * 0.25
+                            + semitones(part.tone, phase, half_third) / 12.0
+                    };
                     let from = self.previous_end.unwrap_or(raw);
                     let onset = smooth(phase / 0.22);
                     let pitch = if phase < 0.22 {
@@ -142,14 +154,10 @@ impl Contour {
                     } else {
                         target
                     };
-                    let ending = if following.is_some() {
-                        1.0
-                    } else {
-                        smooth((1.0 - phase) / 0.19)
-                    };
-                    let corrected = raw + (pitch - raw) * ending;
-                    row[1] = corrected.exp2();
-                    self.last_pitch = Some(corrected);
+                    if part.tone != 0x3000 || (self.previous_end.is_some() && phase < 0.22) {
+                        row[1] = pitch.exp2();
+                    }
+                    self.last_pitch = Some(pitch);
                 } else {
                     self.last_pitch = None;
                 }
