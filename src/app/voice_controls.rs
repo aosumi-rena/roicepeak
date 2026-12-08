@@ -10,6 +10,13 @@ impl EditorApp {
         &self,
         narrator: &crate::app::document::VoiceRef,
     ) -> Vec<EmotionBinding> {
+        if let Some(binding) = self
+            .catalog
+            .voice(narrator)
+            .and_then(|v| v.language_models.get(&narrator.language))
+        {
+            return binding.emotion_bindings.clone();
+        }
         self.catalog
             .identity_metadata(&narrator.identity)
             .map(|metadata| {
@@ -62,7 +69,12 @@ impl EditorApp {
         {
             return Vec::new();
         }
-        self.narrator_emotion_controls(&block.narrator)
+        let mut controls = self.narrator_emotion_controls(&block.narrator);
+        for index in self.selected_indices() {
+            let available = self.narrator_emotion_controls(&self.project.blocks[index].narrator);
+            controls.retain(|c| available.iter().any(|item| item.key == c.key));
+        }
+        controls
     }
 
     pub(crate) fn emotion_preset_popup(&mut self, ui: &egui::Ui) {

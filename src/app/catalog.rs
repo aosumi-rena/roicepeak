@@ -2,6 +2,7 @@ mod artwork;
 mod identity;
 mod inheritance;
 mod labels;
+mod language_models;
 mod metadata;
 mod standalone;
 mod style_rows;
@@ -47,6 +48,7 @@ pub struct Voice {
     pub portrait_main: Option<Portrait>,
     pub portrait_sources: PortraitSources,
     pub binding: VoiceBinding,
+    pub language_models: BTreeMap<String, Arc<VoiceBinding>>,
 }
 
 impl Voice {
@@ -270,8 +272,13 @@ impl Catalog {
                 for (path, _) in &voice.binding.metadata_files {
                     loader.catalog.watched.record(path);
                 }
-                for path in voice.binding.resources.file_paths() {
-                    loader.catalog.watched.record(&path);
+                for binding in std::iter::once(&voice.binding)
+                    .chain(voice.language_models.values().map(Arc::as_ref))
+                {
+                    loader.catalog.watched.record(&binding.source);
+                    for path in binding.resources.file_paths() {
+                        loader.catalog.watched.record(&path);
+                    }
                 }
                 for path in voice.portrait_sources.artwork_files() {
                     loader.catalog.watched.record(path);

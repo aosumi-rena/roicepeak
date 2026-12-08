@@ -63,6 +63,7 @@ pub struct Edits {
     pub duration: BTreeMap<usize, f64>,
     pub authored_duration: BTreeMap<usize, DurationEdit>,
     pub intonation_delta: BTreeMap<usize, f32>,
+    pub syllable_pitch: BTreeMap<usize, crate::syllable_pitch::Knots>,
     pub boundary_silence: BoundarySilence,
     pub scalar_layers: Option<ScalarLayers>,
     pub value_policy: crate::scalar_layers::ValuePolicy,
@@ -87,6 +88,7 @@ impl Edits {
             m::btree(&self.duration, |_| 0, |_| 0),
             m::btree(&self.authored_duration, |_| 0, |_| 0),
             m::btree(&self.intonation_delta, |_| 0, |_| 0),
+            m::btree(&self.syllable_pitch, |_| 0, |_| 0),
         ])
     }
 }
@@ -149,6 +151,7 @@ pub struct Render {
     pub encoded: Encoded,
     pub raw_query_durations: Vec<f32>,
     pub raw_query_intonation: Vec<f32>,
+    pub natural_pitch: Vec<Option<[f32; 3]>>,
     pub phone_timing: Vec<PhoneTiming>,
     pub stages: BTreeMap<&'static str, Tensor>,
     pub timings: Option<RenderTimings>,
@@ -381,7 +384,7 @@ impl Synthesizer {
             stages.insert("language", prepared.language.clone());
         }
         stages.insert("prosody", prepared.prosody.clone());
-        let publish_packets = emit.is_some();
+        let publish_packets = emit.is_some() && edits.syllable_pitch.is_empty();
         let bap = style.aperiodicity.unwrap_or([0.0; 5]);
         let gain = if scalar_layers.is_some() {
             style.gain() as f32
@@ -402,17 +405,25 @@ impl Synthesizer {
             Ok(sample)
         };
         if prepared.envelope.is_some() || prepared.semantic.is_some() {
-            let (mut pcm, acoustic_elapsed) = if let Some(query) = &prepared.semantic {
+            let (mut pcm, acoustic_elapsed, natural_pitch) = if let Some(query) = &prepared.semantic
+            {
                 let Provider::Semantic(voice, _) = &self.provider else {
                     return Err(invalid("Semantic query requires its registered voice"));
                 };
                 let acoustic_elapsed = stage_elapsed();
                 let cents = self.phone_pitch_offsets(prepared, params, edits)?;
-                let pcm = query.render(voice, &controls, cents.as_deref(), budget)?;
+                let pcm = query.render(
+                    voice,
+                    &controls,
+                    cents.as_deref(),
+                    &x,
+                    &edits.syllable_pitch,
+                    budget,
+                )?;
                 query.stages(&mut stages)?;
-                (pcm, acoustic_elapsed)
+                (pcm, acoustic_elapsed, prepared.natural_pitch())
             } else {
-                let envelope = self.predict_envelope(
+                let mut envelope = self.predict_envelope(
                     prepared,
                     prepared.envelope.as_ref().unwrap(),
                     &controls,
@@ -421,9 +432,25 @@ impl Synthesizer {
                     budget,
                 )?;
                 let acoustic_elapsed = stage_elapsed();
+                let counts: Vec<_> = controls
+                    .values()
+                    .chunks_exact(3)
+                    .map(|row| row[2] as usize)
+                    .collect();
+                let hz: Vec<_> = envelope
+                    .values()
+                    .chunks_exact(envelope.cols())
+                    .map(|row| row[0])
+                    .collect();
+                let automatic = crate::syllable_pitch::measured(&x, &counts, &hz);
+                let offsets =
+                    crate::syllable_pitch::offsets(&x, &controls, &edits.syllable_pitch, |i| {
+                        envelope.row(i)[0] > 0.
+                    })?;
+                crate::syllable_pitch::apply(&mut envelope, 0, &offsets, 0)?;
                 let pcm = crate::rnni::waveform::render(&envelope, budget)?.into_column()?;
                 stages.insert("envelope", envelope);
-                (pcm, acoustic_elapsed)
+                (pcm, acoustic_elapsed, automatic)
             };
             for sample in pcm.values_mut() {
                 *sample = scale(*sample)?;
@@ -434,6 +461,7 @@ impl Synthesizer {
             stages.insert("pcm", pcm);
             stages.insert("controls", controls);
             return Ok(Render {
+                natural_pitch,
                 encoded: x,
                 raw_query_durations: prepared.raw_query_durations.clone(),
                 raw_query_intonation: prepared
@@ -655,6 +683,28 @@ impl Synthesizer {
         } else if let Some(plan) = &learned {
             plan.restore_streamed(&mut physical)?;
         }
+        let is_voiced =
+            |row: &[f32]| row[1] > 0.0 && (models.vocoder.forces_voicing() || row[0] >= 0.5);
+        let natural_pitch =
+            if first_frame == 0 && x.codes.iter().any(|&c| (0x3000..0x6000).contains(&c)) {
+                let counts: Vec<_> = controls
+                    .values()
+                    .chunks_exact(3)
+                    .map(|row| row[2] as usize)
+                    .collect();
+                let hz: Vec<_> = physical
+                    .values()
+                    .chunks_exact(72)
+                    .map(|row| if is_voiced(row) { row[1] } else { 0.0 })
+                    .collect();
+                crate::syllable_pitch::measured(&x, &counts, &hz)
+            } else {
+                Vec::new()
+            };
+        let offsets = crate::syllable_pitch::offsets(&x, &controls, &edits.syllable_pitch, |i| {
+            is_voiced(physical.row(i))
+        })?;
+        crate::syllable_pitch::apply(&mut physical, 1, &offsets, first_frame)?;
         let acoustic_elapsed = stage_elapsed().saturating_sub(streamed_vocoder_time);
         let mut pcm = match streamed_pcm {
             Some(pcm) => pcm,
@@ -681,6 +731,7 @@ impl Synthesizer {
             total: started.elapsed(),
         });
         Ok(Render {
+            natural_pitch,
             encoded: x,
             raw_query_durations: prepared.raw_query_durations.clone(),
             raw_query_intonation: prepared

@@ -56,6 +56,7 @@ pub(crate) fn from_reading(
             prediction_eligible: m.prediction_eligible,
             accent_edited: m.accent_edited,
             intonation_delta: 0.0,
+            pitch_curve: [0; 3],
             phones: m
                 .syllable
                 .phones

@@ -1,5 +1,9 @@
 use super::mora::Word;
-use crate::app::{document::Block, i18n::Locale, style};
+use crate::app::{
+    document::Block,
+    i18n::{Locale, tr},
+    style,
+};
 use eframe::egui::{self, Rect, Sense, Vec2};
 use roicepeak::speech_frontend::Language;
 
@@ -118,12 +122,13 @@ impl Editor {
             egui::Stroke::new(1.0, style::BORDER),
             egui::StrokeKind::Inside,
         );
+        let font = style::text_font(16.0, &self.text);
         let field = ui.put(
             rect.shrink2(Vec2::new(3.0, 1.0)),
             egui::TextEdit::singleline(&mut self.text)
                 .id(id)
                 .char_limit(4096)
-                .font(style::font(16.0))
+                .font(font)
                 .horizontal_align(egui::Align::Center)
                 .vertical_align(egui::Align::Center)
                 .margin(egui::Margin::ZERO)
@@ -232,6 +237,10 @@ impl Editor {
                     Language::Mandarin => "Enter pinyin with tone numbers, e.g. yin2 hang2.",
                     Language::English => "Enter ARPAbet with stress, e.g. HH AH0 L OW1.",
                     Language::Cantonese => "Enter Jyutping with tone numbers, e.g. nei5 hou2.",
+                    Language::Hokkien => "Enter a Tâi-lô reading, e.g. guá or gua2.",
+                    Language::Shanghainese | Language::Sichuanese => {
+                        "Enter a dictionary reading. Separate syllables with spaces."
+                    }
                 },
             )
         };
@@ -296,4 +305,44 @@ pub(super) fn finish_pointer_edit(
     }
     editor.store(ctx);
     changed
+}
+
+pub(super) fn header_help(response: egui::Response, word: &Word, locale: Locale) {
+    if !response.hovered() {
+        return;
+    }
+    let Some(entry) = Language::from_token_id(word.language)
+        .and_then(|lang| roicepeak::speech_frontend::regional::entry(lang, &word.text))
+    else {
+        return;
+    };
+    let forms = entry
+        .written_forms()
+        .filter(|(status, _)| matches!(*status, "ambiguous_spelling" | "review_reverse"));
+    let choices = entry.readings().nth(1).is_some();
+    if forms.is_some() || choices || entry.partial() || entry.estimated() {
+        response.on_hover_ui(|ui| {
+            if let Some((_, headwords)) = forms {
+                ui.label(tr(locale, "表記を確認", "Check spelling"));
+                ui.label(headwords.collect::<Vec<_>>().join(" / "));
+            }
+            if entry.estimated() {
+                ui.label(crate::app::i18n::text(locale, "Estimated pronunciation"));
+            }
+            if choices {
+                ui.label(tr(
+                    locale,
+                    "右クリックで読みを選択",
+                    "Right-click to choose a pronunciation.",
+                ));
+            }
+            if entry.partial() {
+                ui.label(tr(
+                    locale,
+                    "ほかの読みがある可能性があります",
+                    "Other readings may exist.",
+                ));
+            }
+        });
+    }
 }

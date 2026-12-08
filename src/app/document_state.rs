@@ -64,6 +64,8 @@ pub struct MoraState {
     pub prediction_eligible: bool,
     pub accent_edited: bool,
     pub intonation_delta: f32,
+    #[serde(default, skip_serializing_if = "roicepeak::syllable_pitch::automatic")]
+    pub pitch_curve: roicepeak::syllable_pitch::Knots,
     pub phones: Vec<PhoneState>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -241,6 +243,7 @@ impl WordState {
                     prediction_eligible: *eligible,
                     accent_edited: false,
                     intonation_delta: 0.0,
+                    pitch_curve: [0; 3],
                     phones: s
                         .phones
                         .iter()
@@ -282,6 +285,7 @@ impl WordState {
         self.pronunciation_edited
             || self.morae.iter().any(|m| {
                 m.accent_edited
+                    || m.pitch_curve != [0; 3]
                     || m.intonation_delta != 0.0
                     || m.phones.iter().any(|p| p.duration.edited())
             })
@@ -569,6 +573,7 @@ pub fn project(words: &[WordState], segments: &mut [Segment]) {
         {
             segment.accent_edited = m.accent_edited;
             segment.intonation_delta = m.intonation_delta;
+            segment.pitch_curve = m.pitch_curve;
             segment.high = m.code == roicepeak::phonemes::HIGH;
             segment.accent_code = m.code;
             segment.intonation = m.intonation_delta + segment.raw_query_intonation;

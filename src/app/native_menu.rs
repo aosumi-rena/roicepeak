@@ -169,7 +169,6 @@ fn keys(ui: &egui::Ui) -> Vec<egui::Key> {
 }
 
 fn size<A: Copy>(ui: &egui::Ui, items: &[Item<'_, A>], minimum_width: f32) -> Vec2 {
-    let font = style::font(FONT_SIZE);
     let width = items
         .iter()
         .filter(|item| !matches!(item, Item::Separator))
@@ -179,9 +178,10 @@ fn size<A: Copy>(ui: &egui::Ui, items: &[Item<'_, A>], minimum_width: f32) -> Ve
             } else {
                 format!("{}   {}", item.text(), item.shortcut())
             };
+            let font = style::text_font(FONT_SIZE, item.text());
             let width = ui
                 .painter()
-                .layout_no_wrap(text, font.clone(), Color32::from_gray(102))
+                .layout_no_wrap(text, font, Color32::from_gray(102))
                 .size()
                 .x
                 .ceil();
@@ -346,7 +346,7 @@ fn paint<A: Copy>(
             label.left_center(),
             Align2::LEFT_CENTER,
             item.text(),
-            font.clone(),
+            style::text_font(FONT_SIZE, item.text()),
             color,
         );
         if !item.shortcut().is_empty() {
@@ -675,6 +675,7 @@ pub(crate) fn show(
     open: Option<egui::SetOpenCommand>,
     rows: &[Row<'_>; 4],
     word_action: Option<&str>,
+    pronunciations: (&str, &[&str], Option<usize>),
 ) -> Option<usize> {
     let mut items = Vec::with_capacity(rows.len() + 2);
     for (index, row) in rows.iter().enumerate() {
@@ -685,6 +686,24 @@ pub(crate) fn show(
                     shortcut: String::new(),
                     enabled: true,
                     action: rows.len(),
+                });
+            }
+            if pronunciations.1.len() > 1 {
+                items.push(Item::Submenu {
+                    text: pronunciations.0,
+                    enabled: true,
+                    items: pronunciations
+                        .1
+                        .iter()
+                        .enumerate()
+                        .map(|(i, text)| Item::CheckedAction {
+                            checked: Some(i) == pronunciations.2,
+                            text,
+                            shortcut: String::new(),
+                            enabled: true,
+                            action: rows.len() + 1 + i,
+                        })
+                        .collect(),
                 });
             }
             items.push(Item::Separator);

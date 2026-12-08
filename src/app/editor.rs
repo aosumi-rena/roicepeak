@@ -128,9 +128,21 @@ impl EditorApp {
                 "../../assets/NotoSans-NumberForms.ttf"
             ))),
         );
+        fonts.font_data.insert(
+            "noto-phonetics".into(),
+            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
+                "../../assets/NotoSans-Phonetics.ttf"
+            ))),
+        );
         for family in fonts.families.values_mut() {
-            family.extend([String::from("noto-cjk"), String::from("noto-number-forms")]);
+            family.extend(["noto-cjk", "noto-number-forms", "noto-phonetics"].map(String::from));
         }
+        fonts.families.insert(
+            egui::FontFamily::Name("phonetic".into()),
+            ["noto-phonetics", "noto-cjk", "noto-number-forms"]
+                .map(String::from)
+                .to_vec(),
+        );
         let locale = crate::app::i18n::Locale::default();
         cc.egui_ctx.set_fonts(fonts);
         cc.egui_ctx.set_visuals(egui::Visuals::light());

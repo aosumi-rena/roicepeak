@@ -13,8 +13,17 @@ use std::{
 
 #[derive(Deserialize)]
 struct Profile {
-    rnni: Models,
+    rnni: Option<Models>,
+    #[serde(default)]
     languages: Vec<String>,
+    #[serde(default)]
+    language_models: Vec<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct LanguageModels {
+    languages: Vec<String>,
+    rnni: Models,
 }
 
 #[derive(Deserialize)]
@@ -48,15 +57,44 @@ pub(super) fn speak(
     };
     let profile: Profile = serde_json::from_slice(&read(profile, 2 * 1024 * 1024)?)
         .map_err(|e| Error(e.to_string()))?;
-    if !profile.languages.iter().any(|lang| lang == language) {
-        return Err(Error("Voice does not declare this language".into()));
-    }
     let language =
         Language::from_name(language).ok_or_else(|| Error("Unknown speech language".into()))?;
+    if profile.language_models.len() > Language::ALL.len() {
+        return Err(Error("Too many language models for one voice".into()));
+    }
+    let mut selected = None;
+    for file in &profile.language_models {
+        let path = resolve(file)?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error("Invalid model path".into()))?;
+        let group: LanguageModels = serde_json::from_slice(&read(path, 8 * 1024 * 1024)?)
+            .map_err(|e| Error(e.to_string()))?;
+        if group.languages.iter().any(|name| name == language.name())
+            && selected.replace(group.rnni).is_some()
+        {
+            return Err(Error(format!(
+                "More than one model for {}",
+                language.name()
+            )));
+        }
+    }
+    let models = selected
+        .or_else(|| {
+            profile
+                .rnni
+                .filter(|_| profile.languages.iter().any(|name| name == language.name()))
+        })
+        .ok_or_else(|| {
+            Error(format!(
+                "Voice has no semantic model for {}",
+                language.name()
+            ))
+        })?;
     let Models {
         mut paths,
         mut reference,
-    } = profile.rnni;
+    } = models;
     paths.semantic = resolve(&paths.semantic)?;
     paths.prior = resolve(&paths.prior)?;
     paths.waveform = resolve(&paths.waveform)?;

@@ -17,6 +17,7 @@ pub(super) struct Resolved {
     pub(super) components_root: PathBuf,
     pub(super) entrance_root: PathBuf,
     pub(super) neural_root: PathBuf,
+    pub(super) language_model_root: PathBuf,
     pub(super) artwork_root: PathBuf,
     pub(super) dependencies: Vec<(PathBuf, Vec<u8>)>,
     pub(super) derived: bool,
@@ -123,6 +124,7 @@ impl<'a> Resolver<'a> {
                 components_root: record.root.clone(),
                 entrance_root: record.root.clone(),
                 neural_root: record.root.clone(),
+                language_model_root: record.root.clone(),
                 artwork_root: record.root.clone(),
                 dependencies: Vec::new(),
                 derived: false,
@@ -137,6 +139,7 @@ impl<'a> Resolver<'a> {
                 "network" => resolved.network_root = record.root.clone(),
                 "components" => resolved.components_root = record.root.clone(),
                 "entrance" => resolved.entrance_root = record.root.clone(),
+                "language_models" => resolved.language_model_root = record.root.clone(),
                 "rnni" => resolved.neural_root = record.root.clone(),
                 "artwork" => resolved.artwork_root = record.root.clone(),
                 _ => {}

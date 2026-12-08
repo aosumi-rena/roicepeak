@@ -11,6 +11,7 @@ impl SemanticVoice {
     }
 
     pub(crate) fn passage_budget(&self, mut phones: usize, mut unit: Budget) -> Budget {
+        phones = phones.saturating_mul(self.lexicon.predictor_expansion());
         let available = self.target_context();
         while phones > 1
             && phones.saturating_add(self.predictor.speech_sampling(phones, 0).max_codes)
@@ -81,8 +82,9 @@ impl SemanticVoice {
             if n == 0 || text.sites.len() != n {
                 return Err(invalid("Invalid semantic phone sequence"));
             }
-            let mut sampling = self.predictor.speech_sampling(n, seed);
-            let remaining = room.saturating_sub(n);
+            let predictor_phones = self.lexicon.predictor_input(language, &text)?;
+            let mut sampling = self.predictor.speech_sampling(predictor_phones.len(), seed);
+            let remaining = room.saturating_sub(predictor_phones.len());
             let spoken = text
                 .phones
                 .iter()
@@ -99,7 +101,14 @@ impl SemanticVoice {
             {
                 sampling.max_codes = sampling.max_codes.min(remaining);
                 if let Some(unit) = self.prepare_part(
-                    language, &text, seed, embedding, sampling, min_codes, budget,
+                    language,
+                    &text,
+                    &predictor_phones,
+                    seed,
+                    embedding,
+                    sampling,
+                    min_codes,
+                    budget,
                 )? && (!divided || cut.is_none() || unit.codes.len() >= min_codes)
                 {
                     parts.push(unit);

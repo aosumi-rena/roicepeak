@@ -10,12 +10,14 @@ use std::ops::Range;
 
 mod homographs;
 mod mandarin;
+mod predictor_phones;
 mod pronunciation;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LexiconData {
     version: u32,
+    predictor_phones: Option<predictor_phones::Definition>,
     symbols: Vec<String>,
     pinyin: HashMap<String, [String; 2]>,
     jyutping: HashMap<String, [String; 2]>,
@@ -57,6 +59,7 @@ struct ShortEnglish {
 }
 
 pub struct SemanticLexicon {
+    predictor_phones: Option<predictor_phones::Inventory>,
     symbols: HashMap<String, usize>,
     ordered: Vec<String>,
     pinyin: HashMap<String, [String; 2]>,
@@ -198,6 +201,24 @@ impl SemanticLexicon {
         mut analysis: Analysis,
         keep: impl Fn(usize) -> bool,
     ) -> Result<Analysis> {
+        if language.regional() {
+            for (i, token) in analysis.tokens.iter_mut().enumerate() {
+                if !keep(i)
+                    && token.language == language.token_id()
+                    && let Some(entry) =
+                        crate::speech_frontend::regional::entry(language, &token.text)
+                    && !self.supports_regional(language, &token.syllables)
+                    && let Some(syllables) = entry.readings().find_map(|(reading, _)| {
+                        let variant = language.edit_reading(reading).ok()?;
+                        self.supports_regional(language, &variant)
+                            .then_some(variant)
+                    })
+                {
+                    analysis.predict[i] = vec![false; syllables.len()];
+                    token.syllables = syllables;
+                }
+            }
+        }
         if language == Language::Mandarin
             && let Some(model) = &self.mandarin_readings
         {
@@ -379,6 +400,10 @@ impl SemanticLexicon {
             })
             .transpose()?;
         let mut lexicon = Self {
+            predictor_phones: data
+                .predictor_phones
+                .map(|definition| definition.bind(data.symbols.len()))
+                .transpose()?,
             symbols,
             ordered: data.symbols,
             pinyin: data.pinyin,
@@ -493,13 +518,19 @@ impl SemanticLexicon {
                 })?;
                 self.push(&mut out.phones, symbol)?;
                 out.sites.push((index, 0));
-                if language != Language::English && !embedded {
+                if matches!(language, Language::Mandarin | Language::Cantonese) && !embedded {
                     out.normalized_text.push_str(symbol);
                     out.word2ph.push(1);
                 }
             } else if language == Language::English || embedded {
                 for (s, syllable) in token.syllables.iter().enumerate() {
                     self.english(&mut out.phones, syllable)?;
+                    out.sites
+                        .extend(std::iter::repeat_n((index, s), syllable.phones.len()));
+                }
+            } else if language.regional() {
+                for (s, syllable) in token.syllables.iter().enumerate() {
+                    self.regional(&mut out.phones, language, syllable)?;
                     out.sites
                         .extend(std::iter::repeat_n((index, s), syllable.phones.len()));
                 }
@@ -640,6 +671,32 @@ impl SemanticLexicon {
         Ok(())
     }
 
+    fn regional(
+        &self,
+        phones: &mut Vec<usize>,
+        language: Language,
+        syllable: &Syllable,
+    ) -> Result<()> {
+        let tone = crate::speech_frontend::regional::tone_key(language, syllable.code)
+            .ok_or_else(|| invalid("Invalid regional tone"))?;
+        for phone in &syllable.phones {
+            let mut symbol = format!("ipa:{}:{}", language.token_id(), phone.symbol);
+            if phone.nucleus {
+                symbol.push(':');
+                symbol.push_str(&tone);
+            }
+            self.push(phones, &symbol)?;
+        }
+        Ok(())
+    }
+
+    fn supports_regional(&self, language: Language, syllables: &[Syllable]) -> bool {
+        let mut phones = Vec::new();
+        syllables
+            .iter()
+            .all(|s| self.regional(&mut phones, language, s).is_ok())
+    }
+
     fn english(&self, phones: &mut Vec<usize>, syllable: &Syllable) -> Result<()> {
         let unstressed_consonants =
             syllable.code == NONE && syllable.phones.iter().all(|p| !p.nucleus);
@@ -716,6 +773,43 @@ impl SemanticLexicon {
         } else {
             &base
         };
+        if language == Language::Cantonese && !table.contains_key(reading) {
+            // The combination table omits some real Jyutping syllables. Use the
+            // bank's own onset and toned rime when both are in its inventory.
+            let initial = [
+                "gw", "kw", "ng", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "w", "z",
+                "c", "s", "j",
+            ]
+            .into_iter()
+            .find(|onset| reading.starts_with(onset))
+            .unwrap_or("");
+            let rime = &reading[initial.len()..];
+            let toned = format!("Y{rime}{tone}");
+            let parts = if !rime.is_empty() && self.symbols.contains_key(&toned) {
+                vec![toned]
+            } else if rime == "eu" {
+                vec!["Ye".into(), format!("Yu{tone}")]
+            } else if let Some(coda) = ["ng", "m", "n", "p", "t", "k"]
+                .into_iter()
+                .find(|coda| rime.len() > coda.len() && rime.ends_with(coda))
+            {
+                vec![
+                    format!("Y{}{tone}", &rime[..rime.len() - coda.len()]),
+                    format!("Y{coda}"),
+                ]
+            } else {
+                Vec::new()
+            };
+            if !parts.is_empty() && parts.iter().all(|part| self.symbols.contains_key(part)) {
+                if !initial.is_empty() {
+                    self.push(phones, &format!("Y{initial}"))?;
+                }
+                for part in parts {
+                    self.push(phones, &part)?;
+                }
+                return Ok(());
+            }
+        }
         let [onset, rhyme] = table.get(reading).ok_or_else(|| {
             invalid(format!(
                 "Voice has no semantic reading for {}",

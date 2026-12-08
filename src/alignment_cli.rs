@@ -7,17 +7,20 @@ use std::{
     path::Path,
 };
 
-fn syllable(value: &Syllable) -> Value {
+fn syllable(value: &Syllable, language: Option<Language>) -> Value {
     let tone = match value.code {
         0x3000 => Some(5),
         0x3001..=0x3004 => Some(value.code - 0x3000),
         0x5001..=0x5006 => Some(value.code - 0x5000),
         _ => None,
     };
+    let regional =
+        language.and_then(|l| roicepeak::speech_frontend::regional::tone_key(l, value.code));
     let lexical = tone
         .and_then(|_| value.reading.chars().last()?.to_digit(10))
         .map(|n| if n == 0 { 5 } else { n })
-        .or(tone);
+        .or(tone)
+        .or_else(|| regional.as_deref()?.strip_prefix('L')?.parse().ok());
     let stress = match value.code {
         0x4000..=0x4002 => Some(value.code - 0x4000),
         _ => None,
@@ -31,8 +34,14 @@ fn syllable(value: &Syllable) -> Value {
             })
         })
         .collect();
-    json!({"reading":value.reading,"code":value.code,"lexical_tone":lexical,
-        "tone":tone,"stress":stress,"phones":phones})
+    let mut result = json!({"reading":value.reading,"code":value.code,"lexical_tone":lexical,
+        "tone":tone,"stress":stress,"phones":phones});
+    if let Some(key) = regional {
+        result["citation_contour"] = json!(key.strip_prefix('C'));
+        result["dictionary_phrase_contour"] = json!(key.strip_prefix('D'));
+        result["surface_tone"] = Value::Null;
+    }
+    result
 }
 
 pub fn run(name: &str, args: &[String]) -> Result<()> {
@@ -109,10 +118,41 @@ pub fn run(name: &str, args: &[String]) -> Result<()> {
                     Ok([offsets[s.start],offsets[s.end]])
                 } else { Ok([r.start,r.end]) }
             }).transpose()?;
-            let syllables: Vec<_> = token.syllables.iter().map(syllable).collect();
-            Ok(json!({"text":token.text, "source_bytes":span, "language_id":token.language,
+            let syllables: Vec<_> = token.syllables.iter().map(|s| syllable(s, Language::from_token_id(token.language))).collect();
+            let mut result = json!({"text":token.text, "source_bytes":span, "language_id":token.language,
                 "language":Language::from_token_id(token.language).map(Language::name), "pos":token.pos,
-                "syllables":syllables}))
+                "syllables":syllables});
+            if let Some(entry) = roicepeak::speech_frontend::regional::entry(lang, &token.text) {
+                let readings: Vec<_> = entry.readings().map(|(reading, id)| json!({
+                    "reading":reading,"source_id":id,
+                    "selected":roicepeak::speech_frontend::regional::reading_matches(lang, reading, token.syllables.iter().map(|s| s.reading.as_str()))
+                })).collect();
+                result["dictionary_readings"] = json!(readings);
+                result["incomplete_dictionary_coverage"] = json!(entry.partial());
+                result["estimated_reading"] = json!(entry.estimated());
+                if let Some((status, forms)) = entry.written_forms() {
+                    result["spelling_status"] = json!(status);
+                    result["dictionary_headwords"] = json!(forms.collect::<Vec<_>>());
+                }
+                if let Some([first, _]) = span {
+                    let units: Vec<_> = if token.text.chars().count() == syllables.len() {
+                        token.text.char_indices().map(|(start, c)| (start, c.len_utf8())).collect()
+                    } else if lang == Language::Hokkien {
+                        token.text.match_indices('-').map(|(i, _)| i).chain([token.text.len()])
+                            .scan(0, |start, end| {
+                                let part = (*start, end-*start);
+                                *start = end+1;
+                                Some(part)
+                            }).collect()
+                    } else { Vec::new() };
+                    if units.len() == syllables.len() {
+                        for (i, (offset, len)) in units.into_iter().enumerate() {
+                            result["syllables"][i]["source_bytes"] = json!([first+offset, first+offset+len]);
+                        }
+                    }
+                }
+            }
+            Ok(result)
         }).collect::<Result<_>>()?;
         serde_json::to_writer(
             &mut output,

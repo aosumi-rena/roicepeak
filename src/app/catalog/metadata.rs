@@ -25,6 +25,8 @@ struct Description {
     pack_names: PackNames,
     entrance: Entrance,
     languages: Option<Vec<String>>,
+    #[serde(default)]
+    language_models: Vec<PathBuf>,
     hex: Option<String>,
     emotions: Option<BTreeMap<String, String>>,
     rnni: Option<roicepeak::manifest::NeuralResources>,
@@ -439,6 +441,28 @@ pub(super) fn load(
     for problem in entrance_root.take_problems() {
         root.problem(problem);
     }
+    let language_models = super::language_models::load(
+        &resolve::Root::plain(resolved.language_model_root),
+        &description.language_models,
+    )?;
+    let mut available_languages = languages.clone();
+    for language in language_models.keys() {
+        if !available_languages.contains(language) {
+            available_languages.push(language.clone());
+        }
+    }
+    for binding in language_models.values() {
+        for control in &binding.emotion_bindings {
+            if !emotions.iter().any(|emotion| emotion.key == control.key) {
+                emotions.push(super::EmotionMetadata {
+                    key: control.key.clone(),
+                    label: control.label.clone(),
+                    is_main: false,
+                    enabled: true,
+                });
+            }
+        }
+    }
     let source_bytes = bytes;
     let portrait_sources = super::PortraitSources::new(
         &entrance_root,
@@ -476,7 +500,7 @@ pub(super) fn load(
         labels,
         version: narrator.version,
         vendor: narrator.vendor,
-        languages: languages.clone(),
+        languages: available_languages,
         default_language,
         emotions,
         can_commercial: narrator.can_commercial,
@@ -484,7 +508,9 @@ pub(super) fn load(
         avatar,
         portrait_main,
         portrait_sources,
+        language_models,
         binding: VoiceBinding {
+            shares_narrator_controls: false,
             source: source.to_path_buf(),
             source_bytes,
             metadata_files,

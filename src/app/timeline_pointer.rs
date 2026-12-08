@@ -25,7 +25,7 @@ pub(super) fn point(
     enabled: bool,
     plot_top: f32,
     target: crate::app::phoneme_history::Target,
-) -> Option<Pos2> {
+) -> Option<(Pos2, Pos2)> {
     if !crate::app::phoneme_history::allowed(ui.ctx()) {
         crate::app::phoneme_history::clear_capture::<Capture>(ui.ctx(), id);
         return None;
@@ -103,5 +103,5 @@ pub(super) fn point(
     } else if let Some(capture) = capture {
         crate::app::phoneme_history::store_capture(ui.ctx(), id, capture);
     }
-    result
+    result.zip(capture.map(|c| c.origin))
 }

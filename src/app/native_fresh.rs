@@ -55,6 +55,7 @@ fn block(block: &Block, config: &Config, emotions: &Value) -> Result<Value, Stri
             sentence.ssml.is_some() || sentence.words.iter().any(|word| word.manual())
         }) || block.segments.iter().any(|segment| {
             segment.accent_edited
+                || segment.pitch_curve != [0; 3]
                 || segment.intonation_delta != 0.0
                 || segment.duration_edit.edited()
         }) {
@@ -178,8 +179,8 @@ pub(super) fn encode(project: &Project, config: Option<&Config>) -> Result<Vec<u
             .ok_or("Catalog voice binding is missing")?;
         keys.extend(
             binding
-                .emotion_bindings
-                .iter()
+                .bindings()
+                .flat_map(|model| &model.emotion_bindings)
                 .map(|emotion| emotion.key.clone()),
         );
     }

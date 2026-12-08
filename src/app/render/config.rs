@@ -9,7 +9,7 @@ use std::{
 pub struct Config {
     pub value_policy: roicepeak::scalar_layers::ValuePolicy,
     pub dictionary: Option<PathBuf>,
-    pub voices: Arc<BTreeMap<String, VoiceBinding>>,
+    pub voices: Arc<BTreeMap<String, VoiceModels>>,
     pub selections: Arc<[VoiceSource]>,
 }
 impl PartialEq for Config {
@@ -40,8 +40,19 @@ impl VoiceSourceInfo for VoiceSource {
     }
 }
 #[derive(Clone, Debug, PartialEq)]
+pub struct VoiceModels {
+    pub primary: VoiceBinding,
+    pub by_language: BTreeMap<String, Arc<VoiceBinding>>,
+}
+impl VoiceModels {
+    pub fn bindings(&self) -> impl Iterator<Item = &VoiceBinding> {
+        std::iter::once(&self.primary).chain(self.by_language.values().map(Arc::as_ref))
+    }
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct VoiceBinding {
     pub source: PathBuf,
+    pub shares_narrator_controls: bool,
     pub source_bytes: Arc<Vec<u8>>,
     pub metadata_files: Vec<(PathBuf, Vec<u8>)>,
     pub resources: VoiceResources,
@@ -65,7 +76,15 @@ impl Config {
                 catalog
                     .voices
                     .iter()
-                    .map(|voice| (voice.key.clone(), voice.binding.clone()))
+                    .map(|voice| {
+                        (
+                            voice.key.clone(),
+                            VoiceModels {
+                                primary: voice.binding.clone(),
+                                by_language: voice.language_models.clone(),
+                            },
+                        )
+                    })
                     .collect(),
             ),
             selections: catalog
@@ -93,6 +112,12 @@ impl Config {
             .ok_or_else(|| format!("Unavailable narrator {reference}"))?;
         self.voices
             .get(&selected.binding_key)
+            .map(|models| {
+                models
+                    .by_language
+                    .get(&reference.language)
+                    .map_or(&models.primary, Arc::as_ref)
+            })
             .ok_or_else(|| format!("No model binding for narrator {reference}"))
     }
     pub(super) fn validate(&self) -> Result<(), String> {
@@ -118,7 +143,11 @@ impl Config {
                 return Err("Invalid narrator selection metadata".into());
             }
         }
-        for (name, voice) in self.voices.iter() {
+        for (name, voice) in self
+            .voices
+            .iter()
+            .flat_map(|(name, models)| models.bindings().map(move |binding| (name, binding)))
+        {
             if name.is_empty()
                 || name.len() > 4096
                 || voice.source.as_os_str().is_empty()

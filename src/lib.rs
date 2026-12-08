@@ -23,6 +23,7 @@ pub mod sentences;
 pub mod sequence;
 pub mod speech_frontend;
 pub mod stylebook;
+pub mod syllable_pitch;
 pub mod synthesis;
 pub mod tensor;
 pub mod vocoder;

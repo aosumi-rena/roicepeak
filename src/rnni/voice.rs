@@ -121,6 +121,7 @@ impl SemanticVoice {
         let waveform = WaveDecoder::parse(&read(&paths.waveform, WaveDecoder::MAX_BYTES, 1)?)?;
         let mut lexicon =
             SemanticLexicon::parse(&read(&paths.lexicon, SemanticLexicon::MAX_BYTES, 2)?)?;
+        lexicon.validate_predictor(predictor.phone_count())?;
         if let Some(path) = &paths.mandarin_readings {
             lexicon.set_mandarin_readings(&read(path, super::MAX_BYTES, 2)?)?;
         }
@@ -313,6 +314,7 @@ impl SemanticVoice {
         &self,
         language: Language,
         text: &super::SemanticText,
+        predictor_phones: &[usize],
         seed: u32,
         embedding: &[f32],
         mut sampling: SemanticSampling,
@@ -322,7 +324,7 @@ impl SemanticVoice {
         if text.phones.is_empty() {
             return Err(invalid("Text contains no speech phones"));
         }
-        let phones = [&self.reference.phones[..], &text.phones].concat();
+        let phones = [&self.reference.phones[..], predictor_phones].concat();
         let has_target_context = language == Language::Mandarin
             && (!text.word2ph.is_empty() || !text.context_spans.is_empty());
         let context = if has_target_context || self.reference_features.is_some() {

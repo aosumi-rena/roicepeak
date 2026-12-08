@@ -41,6 +41,7 @@ pub(super) fn only_lane(before: &Project, after: &Project, target: Target) -> bo
                 Lane::Accent => {
                     b_mora.code = a_mora.code;
                     b_mora.accent_edited = a_mora.accent_edited;
+                    b_mora.pitch_curve = a_mora.pitch_curve;
                 }
                 Lane::Intonation => b_mora.intonation_delta = a_mora.intonation_delta,
                 Lane::Duration => {
@@ -72,6 +73,7 @@ pub(super) fn only_lane(before: &Project, after: &Project, target: Target) -> bo
                 b.high = a.high;
                 b.accent_code = a.accent_code;
                 b.accent_edited = a.accent_edited;
+                b.pitch_curve = a.pitch_curve;
             }
             Lane::Intonation => {
                 b.intonation = a.intonation;

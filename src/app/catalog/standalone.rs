@@ -38,7 +38,7 @@ struct Semantic {
     reference: roicepeak::rnni::SemanticReference,
 }
 
-fn resources(
+pub(super) fn resources(
     root: PathBuf,
     value: serde_json::Value,
     languages: &[Language],
@@ -243,7 +243,9 @@ pub(super) fn load(
         avatar,
         portrait_main,
         portrait_sources,
+        language_models: Default::default(),
         binding: VoiceBinding {
+            shares_narrator_controls: false,
             source: source.to_owned(),
             source_bytes: bytes,
             metadata_files: resolved.dependencies,

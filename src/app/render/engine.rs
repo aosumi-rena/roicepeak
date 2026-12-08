@@ -64,7 +64,10 @@ pub(super) fn weights(
                     .unwrap_or_default()
                     .normalized()
             };
-            if !names.contains(key) && value(parameters) + value(corrections) != 0.0 {
+            if !binding.shares_narrator_controls
+                && !names.contains(key)
+                && value(parameters) + value(corrections) != 0.0
+            {
                 return Err(Error(format!(
                     "Standalone RNNI voice does not provide the requested style {key:?}"
                 )));

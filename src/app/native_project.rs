@@ -217,7 +217,7 @@ impl<'a> NativeSentence<'a> {
                     });
                 }
                 let code = unsigned(syllable, "a")?;
-                roicepeak::phonemes::code_name(code).map_err(|e| e.to_string())?;
+                roicepeak::phonemes::validate_code(code).map_err(|e| e.to_string())?;
                 syllables.push(Syllable {
                     reading: string(syllable, "s")?.to_owned(),
                     code,

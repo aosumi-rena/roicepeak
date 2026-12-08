@@ -15,6 +15,7 @@ enum Kind {
     Duration,
     Intonation,
     Accent,
+    Pitch,
 }
 
 pub(super) fn word(
@@ -37,6 +38,7 @@ pub(super) fn word(
         return false;
     }
     let lane = match mode {
+        Mode::Accent if word.language != 1 => Kind::Pitch,
         Mode::Accent => Kind::Accent,
         Mode::Intonation => Kind::Intonation,
         Mode::Duration => Kind::Duration,
@@ -73,10 +75,45 @@ pub(super) fn word(
     let label = english
         .as_ref()
         .map(|_| tr(locale, "英語の読みを使う", "Use English Pronunciation"));
-    let Some(index) = menu::show(ui, &anchor, id, open, &rows, label) else {
+    let language = Language::from_token_id(word.language);
+    let readings = language
+        .filter(|_| enabled)
+        .and_then(|l| roicepeak::speech_frontend::regional::entry(l, &word.text))
+        .map_or_else(Vec::new, |entry| entry.readings().collect());
+    let current = language.and_then(|language| {
+        readings.iter().position(|(reading, _)| {
+            roicepeak::speech_frontend::regional::reading_matches(
+                language,
+                reading,
+                word.morae.iter().map(|m| m.reading.as_str()),
+            )
+        })
+    });
+    let labels: Vec<_> = readings
+        .iter()
+        .map(|&(reading, source)| reading_label(locale, reading, source))
+        .collect();
+    let choices = (
+        tr(locale, "辞書の読み", "Dictionary Pronunciations"),
+        labels.as_slice(),
+        current,
+    );
+    let Some(index) = menu::show(ui, &anchor, id, open, &rows, label, choices) else {
         return false;
     };
-    if index == actions.len() {
+    if index >= actions.len() {
+        let (language, syllables) = if index == actions.len() {
+            (Language::English, english)
+        } else if let Some(language) = language {
+            (
+                language,
+                readings
+                    .get(index - actions.len() - 1)
+                    .and_then(|(reading, _)| language.edit_reading(reading).ok()),
+            )
+        } else {
+            return false;
+        };
         let Some(sentence) = block
             .sentences
             .get_mut(word.sentence_index)
@@ -88,7 +125,7 @@ pub(super) fn word(
             .words
             .get_mut(word.token)
             .zip(sentence.query.raw.get(word.token))
-            .zip(english)
+            .zip(syllables)
         else {
             return false;
         };
@@ -103,7 +140,7 @@ pub(super) fn word(
         let reading = Token {
             text: current.surface.clone(),
             pos: current.pos,
-            language: Language::English.token_id(),
+            language: language.token_id(),
             syllables,
         };
         let changed = current.replace_reading(baseline, &reading);
@@ -164,6 +201,13 @@ fn reset(current: &mut state::WordState, baseline: Option<&state::WordState>, ki
         Kind::Reading => {
             return baseline.is_some_and(|baseline| current.reset_reading(baseline));
         }
+        Kind::Pitch => {
+            let changed = edited(current, kind);
+            for mora in &mut current.morae {
+                mora.pitch_curve = [0; 3];
+            }
+            return changed;
+        }
         Kind::Duration => {
             let changed = current.has_duration_edits();
             current.reset_duration();
@@ -195,6 +239,7 @@ fn reset(current: &mut state::WordState, baseline: Option<&state::WordState>, ki
 fn edited(word: &state::WordState, kind: Kind) -> bool {
     match kind {
         Kind::Reading => word.pronunciation_edited,
+        Kind::Pitch => word.morae.iter().any(|m| m.pitch_curve != [0; 3]),
         Kind::Duration => word.has_duration_edits(),
         Kind::Intonation => word.morae.iter().any(|m| m.intonation_delta != 0.0),
         Kind::Accent => word.morae.iter().any(|m| m.accent_edited),
@@ -203,6 +248,8 @@ fn edited(word: &state::WordState, kind: Kind) -> bool {
 
 fn label(kind: Kind, all: bool) -> (&'static str, &'static str) {
     match (kind, all) {
+        (Kind::Pitch, false) => ("ピッチ曲線をリセット", "Reset Pitch Contour"),
+        (Kind::Pitch, true) => ("すべてのピッチ曲線をリセット", "Reset All Pitch Contours"),
         (Kind::Reading, false) => ("読みをリセット", "Reset Pronunciation"),
         (Kind::Duration, false) => ("長さをリセット", "Reset Duration"),
         (Kind::Intonation, false) => ("イントネーションをリセット", "Reset Intonation"),
@@ -215,4 +262,18 @@ fn label(kind: Kind, all: bool) -> (&'static str, &'static str) {
         ),
         (Kind::Accent, true) => ("すべてのアクセントをリセット", "Reset All Accents"),
     }
+}
+
+fn reading_label<'a>(locale: Locale, reading: &'a str, source: &str) -> &'a str {
+    if source.starts_with("tw-head:") {
+        for row in include_str!("../../assets/hokkien-reading-usage.tsv").lines() {
+            if let Some((id, labels)) = row.split_once('\t')
+                && id == source
+                && let Some((japanese, english)) = labels.split_once('\t')
+            {
+                return tr(locale, japanese, english);
+            }
+        }
+    }
+    reading
 }

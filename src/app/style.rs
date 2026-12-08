@@ -20,6 +20,14 @@ pub const BORDER: Color32 = Color32::from_rgb(210, 210, 210);
 pub fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
+pub fn text_font(size: f32, text: &str) -> FontId {
+    if text.chars().any(|c| matches!(c, '\u{0250}'..='\u{036f}' | '\u{1d00}'..='\u{1dff}' | '\u{a700}'..='\u{a71f}')) {
+        FontId::new(size, FontFamily::Name("phonetic".into()))
+    } else {
+        font(size)
+    }
+}
+
 pub fn label(ui: &Ui, position: Pos2, text: impl Into<String>, size: f32, color: Color32) {
     let text = text.into();
     let region = Rect::from_min_size(

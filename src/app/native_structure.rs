@@ -78,10 +78,12 @@ pub(super) fn overlay(
         false
     };
     if block.text.trim().is_empty()
-        && block
-            .segments
-            .iter()
-            .any(|s| s.accent_edited || s.intonation_delta != 0.0 || s.duration_edit.edited())
+        && block.segments.iter().any(|s| {
+            s.accent_edited
+                || s.pitch_curve != [0; 3]
+                || s.intonation_delta != 0.0
+                || s.duration_edit.edited()
+        })
     {
         for current in &block.sentences {
             let replaces = if let Some(owner) = current.native_owner {

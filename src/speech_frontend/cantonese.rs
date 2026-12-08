@@ -34,7 +34,7 @@ fn lookup_with<'a>(
         Lexicon { entries, lengths }
     });
     let first = folded(text.chars().next()?);
-    let length = *lexicon.lengths.get(&first)?;
+    let length = lexicon.lengths.get(&first).copied().unwrap_or(1);
     let mut key = String::new();
     let mut matched = None;
     for (offset, ch) in text.char_indices().take(length) {
@@ -52,7 +52,13 @@ fn lookup_with<'a>(
             }
         }
     }
-    matched
+    matched.or_else(|| {
+        let ch = &text[..text.chars().next()?.len_utf8()];
+        let (reading, _) = super::regional::entry(Language::Cantonese, ch)?
+            .readings()
+            .next()?;
+        Some((ch, reading))
+    })
 }
 
 fn folded(ch: char) -> char {

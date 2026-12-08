@@ -3,6 +3,7 @@ mod clock;
 mod english;
 mod mandarin;
 mod numbers;
+pub mod regional;
 
 pub(crate) use cantonese::{loan_words as cantonese_loan_words, lookup as cantonese_entry};
 
@@ -21,14 +22,20 @@ pub enum Language {
     Mandarin,
     English,
     Cantonese,
+    Hokkien,
+    Shanghainese,
+    Sichuanese,
 }
 
 impl Language {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::Japanese,
         Self::Mandarin,
         Self::English,
         Self::Cantonese,
+        Self::Hokkien,
+        Self::Shanghainese,
+        Self::Sichuanese,
     ];
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -37,6 +44,9 @@ impl Language {
             "mandarin" => Some(Self::Mandarin),
             "english" => Some(Self::English),
             "cantonese" => Some(Self::Cantonese),
+            "hokkien" | "nan-TW" => Some(Self::Hokkien),
+            "shanghainese" | "wuu-CN-x-shanghai" => Some(Self::Shanghainese),
+            "sichuanese" | "cmn-CN-x-chengdu" => Some(Self::Sichuanese),
             _ => None,
         }
     }
@@ -47,7 +57,14 @@ impl Language {
             Self::Mandarin => "mandarin",
             Self::English => "english",
             Self::Cantonese => "cantonese",
+            Self::Hokkien => "hokkien",
+            Self::Shanghainese => "shanghainese",
+            Self::Sichuanese => "sichuanese",
         }
+    }
+
+    pub fn regional(self) -> bool {
+        matches!(self, Self::Hokkien | Self::Shanghainese | Self::Sichuanese)
     }
 
     pub fn from_token_id(id: u32) -> Option<Self> {
@@ -75,7 +92,7 @@ impl Language {
             return text.to_owned();
         }
         let normalize = match self {
-            Self::Japanese => false,
+            Self::Japanese | Self::Hokkien | Self::Shanghainese | Self::Sichuanese => false,
             Self::English => true,
             Self::Mandarin | Self::Cantonese => {
                 numbers::scan(text, 0).is_some_and(|number| number.end == text.len())
@@ -103,12 +120,18 @@ impl Language {
             Self::Mandarin => mandarin::format_reading(syllables),
             Self::English => english::format_reading(syllables),
             Self::Cantonese => cantonese::format_reading(syllables),
+            Self::Hokkien | Self::Shanghainese | Self::Sichuanese => syllables
+                .iter()
+                .map(|s| s.reading.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
         }
     }
 
     pub fn edit_reading(self, text: &str) -> Result<Vec<Syllable>> {
         match self {
             Self::Japanese => japanese::edit_reading(text),
+            Self::Hokkien | Self::Shanghainese | Self::Sichuanese => regional::edited(self, text),
             Self::Cantonese => cantonese::edit_reading(text)
                 .ok_or_else(|| invalid("Invalid Jyutping pronunciation")),
             Self::Mandarin => {
@@ -134,6 +157,9 @@ impl Language {
             Self::Mandarin => 2,
             Self::English => 3,
             Self::Cantonese => 4,
+            Self::Hokkien => 5,
+            Self::Shanghainese => 6,
+            Self::Sichuanese => 7,
         }
     }
 
@@ -186,6 +212,7 @@ impl Language {
             Self::English => english::words(text),
             Self::Mandarin => mandarin::scan(text, mark_english, readings),
             Self::Cantonese => cantonese::scan(text, mark_english)?,
+            Self::Hokkien | Self::Shanghainese | Self::Sichuanese => regional::scan(self, text)?,
             Self::Japanese => unreachable!(),
         };
         if words.len() > 4094 {
@@ -343,6 +370,10 @@ pub(crate) fn punctuation_form(ch: char) -> char {
         '﹣' => '-',
         _ => ch,
     }
+}
+
+pub(crate) fn han(c: char) -> bool {
+    matches!(c, '〇' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3347f}')
 }
 
 fn punctuation(ch: char) -> bool {

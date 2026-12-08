@@ -3,7 +3,7 @@ use crate::{
     Result,
     graph::Budget,
     invalid,
-    phonemes::{Encoded, NONE, Token, code_name},
+    phonemes::{Encoded, NONE, Token, validate_code},
     rnni::{SemanticText, SemanticUtterance, SemanticVoice},
     speech_frontend::Language,
     stylebook::Style,
@@ -210,14 +210,14 @@ fn encode(
             let source = &syllable.phones;
             let pause = source.len() == 1 && source[0].symbol == "pau";
             let english_token = token.language == Language::English.token_id();
-            let english = english_token && !pause;
+            let direct = (english_token || language.regional()) && !pause;
             let run_start = t == 1 || tokens[t - 1].language != token.language;
             let prefix =
                 usize::from(english_token && run_start && s == 0 && count == source.len() + 1);
             if (pause && count != 1 + prefix)
-                || (english && count != source.len() + prefix)
+                || (direct && count != source.len() + prefix)
                 || (!pause
-                    && !english
+                    && !direct
                     && count != 2
                     && !(language == Language::Mandarin && count == 4))
                 || count == 0
@@ -236,7 +236,7 @@ fn encode(
                     (None, false)
                 } else if pause {
                     (Some(0), false)
-                } else if english {
+                } else if direct {
                     let i = k.checked_sub(prefix);
                     (i, i.is_some_and(|i| source[i].nucleus))
                 } else if k == 1 {
@@ -303,7 +303,7 @@ impl Synthesizer {
             }
             for (i, &code) in codes.iter().enumerate() {
                 if code != x.codes[i] {
-                    code_name(code)?;
+                    validate_code(code)?;
                     if !x.nucleus[i] {
                         return Err(invalid(
                             "Semantic tone or stress requires a syllable nucleus",
@@ -610,6 +610,8 @@ impl Query {
         voice: &SemanticVoice,
         controls: &Tensor,
         cents: Option<&[f32]>,
+        encoded: &Encoded,
+        curve: &std::collections::BTreeMap<usize, crate::syllable_pitch::Knots>,
         budget: &mut Budget,
     ) -> Result<Tensor> {
         if controls.rows() != self.counts.len() + 2 || controls.cols() != 3 {
@@ -676,17 +678,17 @@ impl Query {
                     "Semantic waveform length differs from the prepared duration",
                 ));
             }
-            if let Some(cents) = cents {
-                if cents.len() != counts.len() {
+            if cents.is_some() || !curve.is_empty() {
+                if cents.is_some_and(|v| v.len() != counts.len()) {
                     return Err(invalid(
                         "Semantic pitch offsets differ from the phone sequence",
                     ));
                 }
                 let mut offsets = Vec::with_capacity(rows * self.ticks);
-                for (&n, &c) in body.iter().zip(&cents[1..cents.len() - 1]) {
-                    offsets.extend(std::iter::repeat_n(c, n));
+                for (i, &n) in body.iter().enumerate() {
+                    offsets.extend(std::iter::repeat_n(cents.map_or(0.0, |v| v[i + 1]), n));
                 }
-                if offsets.iter().any(|&c| c != 0.0) {
+                if !curve.is_empty() || offsets.iter().any(|&c| c != 0.0) {
                     let measured;
                     let hz = if natural {
                         self.natural_hz.as_slice()
@@ -695,6 +697,18 @@ impl Query {
                             crate::rnni::pitch::measured_f0(&pcm, voice.sample_rate(), budget)?;
                         measured.as_slice()
                     };
+                    let shifts =
+                        crate::syllable_pitch::offsets(encoded, controls, curve, |frame| {
+                            frame
+                                .checked_sub(counts[0])
+                                .and_then(|i| hz.get(i))
+                                .is_some_and(|&f| f > 0.)
+                        })?;
+                    if !shifts.is_empty() {
+                        for (offset, &shift) in offsets.iter_mut().zip(&shifts[counts[0]..]) {
+                            *offset += shift;
+                        }
+                    }
                     offsets.resize(hz.len(), 0.0);
                     crate::rnni::pitch::apply_pitch(
                         pcm.to_mut(),

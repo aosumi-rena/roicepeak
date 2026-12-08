@@ -51,6 +51,12 @@ pub struct Segment {
     pub accent_edited: bool,
     pub intonation_delta: f32,
     pub raw_query_intonation: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_pitch: Option<[f32; 3]>,
+    #[serde(default)]
+    pub pitch_measured: bool,
+    #[serde(default, skip_serializing_if = "roicepeak::syllable_pitch::automatic")]
+    pub pitch_curve: roicepeak::syllable_pitch::Knots,
     pub token: usize,
     pub mora: usize,
     pub phone: usize,
@@ -202,6 +208,9 @@ impl Project {
                     || !s.duration.is_finite()
                     || s.duration < 0.0
                     || !s.intonation.is_finite()
+                    || !roicepeak::syllable_pitch::valid(&s.pitch_curve)
+                    || s.raw_pitch
+                        .is_some_and(|p| p.iter().any(|v| !v.is_finite()))
                     || !s.raw_query_intonation.is_finite()
                     || !s.intonation_delta.is_finite()
                     || !s.duration_edit.valid()

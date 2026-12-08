@@ -262,6 +262,9 @@ impl Block {
                 };
                 mora.accent_edited = segment.accent_edited;
             }
+            if old.pitch_curve != segment.pitch_curve {
+                mora.pitch_curve = segment.pitch_curve;
+            }
             if old.intonation_delta != segment.intonation_delta {
                 mora.intonation_delta = segment.intonation_delta;
             }
@@ -337,8 +340,10 @@ impl Block {
                     for mora in &word.morae {
                         if mora.reading.len() > 4096
                             || mora.reading.contains('\0')
+                            || !roicepeak::syllable_pitch::valid(&mora.pitch_curve)
                             || !mora.intonation_delta.is_finite()
-                            || !roicepeak::prosody::CODES.contains(&mora.code)
+                            || roicepeak::phonemes::validate_code(mora.code).is_err()
+                            || (mora.code >> 16 != 0 && mora.code >> 16 != word.language)
                         {
                             return Err("Invalid canonical mora".into());
                         }

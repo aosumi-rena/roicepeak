@@ -35,9 +35,7 @@ pub(super) struct Readings {
     longest: usize,
 }
 
-fn han(c: char) -> bool {
-    matches!(c, '\u{3400}'..='\u{9fff}' | '\u{20000}'..='\u{323af}')
-}
+use crate::speech_frontend::han;
 
 fn syllable(reading: &str) -> Result<Syllable> {
     if reading.len() > 32 {

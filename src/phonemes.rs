@@ -509,6 +509,16 @@ pub fn code_name(code: u32) -> Result<&'static str> {
         .map(|i| CODE_NAMES[i])
         .ok_or_else(|| invalid("unknown syllable code"))
 }
+pub fn validate_code(code: u32) -> Result<()> {
+    if crate::speech_frontend::Language::from_token_id(code >> 16)
+        .and_then(|language| crate::speech_frontend::regional::tone_key(language, code))
+        .is_some()
+    {
+        return Ok(());
+    }
+    code_name(code).map(|_| ())
+}
+
 pub fn pos_name(pos: u32) -> &'static str {
     const POS: [&str; 16] = [
         "名詞",
@@ -553,7 +563,7 @@ pub fn parse_tsv(text: &str) -> Result<Vec<Token>> {
         let pos = number(3)?;
         let s = number(4)? as usize;
         let code = number(6)?;
-        code_name(code)?;
+        validate_code(code)?;
         if t > tokens.len() || t >= 4096 {
             return Err(invalid(
                 "token indices must start at zero and be consecutive",

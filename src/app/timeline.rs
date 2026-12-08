@@ -6,6 +6,8 @@ mod curve;
 mod duration;
 #[path = "timeline_mora.rs"]
 mod mora;
+#[path = "timeline_pitch.rs"]
+mod pitch;
 #[path = "timeline_pointer.rs"]
 mod pointer;
 #[path = "timeline_reading.rs"]
@@ -82,8 +84,26 @@ impl EditorApp {
                 Stroke::new(1.0, style::BORDER),
             );
         }
+        let pitch_lane = self
+            .selected()
+            .and_then(|i| self.project.blocks.get(i))
+            .and_then(|b| Language::from_name(&b.narrator.language))
+            .is_some_and(|l| l != Language::Japanese);
         for (index, (mode, icon, ja, en)) in [
-            (Mode::Accent, Icon::Accent, "アクセント", "Accent"),
+            (
+                Mode::Accent,
+                Icon::Accent,
+                if pitch_lane {
+                    "ピッチ曲線"
+                } else {
+                    "アクセント"
+                },
+                if pitch_lane {
+                    "Pitch Contour"
+                } else {
+                    "Accent"
+                },
+            ),
             (
                 Mode::Intonation,
                 Icon::Intonation,
@@ -161,6 +181,7 @@ impl EditorApp {
         }
         let content_width = right + 8.0;
         let lane = match mode {
+            Mode::Accent if pitch_lane => "Pitch Contour",
             Mode::Accent => "Accent",
             Mode::Intonation => "Intonation",
             Mode::Duration => "Duration",
@@ -221,12 +242,13 @@ impl EditorApp {
                             word.sentence_id,
                             word.token,
                         ));
-                        if self.query_basis_current
-                            && ui
-                                .interact(header, word_id.with("seek"), Sense::click())
-                                .clicked()
-                        {
-                            seek = Some(word.key());
+                        if self.query_basis_current {
+                            let response =
+                                ui.interact(header, word_id.with("seek"), Sense::click());
+                            if response.clicked() {
+                                seek = Some(word.key());
+                            }
+                            reading::header_help(response, &word, self.locale);
                         }
                         let gesture_id = word_id.with("accent-gesture");
                         let mut shape = std::collections::hash_map::DefaultHasher::new();
@@ -239,10 +261,10 @@ impl EditorApp {
                         let gesture = matches!(mode, Mode::Accent | Mode::Intonation)
                             && pointer::captured(ui, gesture_id, shape);
                         let pause = duration::special(block, &word);
-                        let intonation_pause = mode == Mode::Intonation && pause;
+                        let contour = mode == Mode::Accent && word.language != 1;
+                        let intonation_pause = pause && (mode == Mode::Intonation || contour);
                         let show_reading = !pause || mode == Mode::Accent;
                         let enabled = (self.query_basis_current || gesture)
-                            && (mode != Mode::Accent || word.language == 1)
                             && (mode == Mode::Duration || !pause);
                         let response = ui.interact(
                             Rect::from_min_max(header.left_bottom(), card.max),
@@ -274,6 +296,8 @@ impl EditorApp {
                                 )
                             })
                             .flatten();
+                        let edit_origin = edit_point.map(|(_, origin)| origin);
+                        let edit_point = edit_point.map(|(point, _)| point);
                         response.widget_info(|| {
                             egui::WidgetInfo::labeled(
                                 egui::WidgetType::Slider,
@@ -288,19 +312,24 @@ impl EditorApp {
                             );
                             if show_reading {
                                 let painter = ui.painter().with_clip_rect(cell);
-                                let font = if matches!(
+                                let mut font = style::text_font(14.0, &group.reading);
+                                if matches!(
                                     Language::from_token_id(word.language),
-                                    Some(Language::English | Language::Cantonese)
+                                    Some(
+                                        Language::English
+                                            | Language::Cantonese
+                                            | Language::Hokkien
+                                            | Language::Shanghainese
+                                            | Language::Sichuanese
+                                    )
                                 ) {
                                     let label = painter.layout_no_wrap(
                                         group.reading.clone(),
-                                        style::font(14.0),
+                                        font.clone(),
                                         style::TEXT,
                                     );
-                                    style::font(14.0 * (50.0 / label.size().x.max(50.0)))
-                                } else {
-                                    style::font(14.0)
-                                };
+                                    font.size *= 50.0 / label.size().x.max(50.0);
+                                }
                                 painter.text(
                                     cell.center_top() + Vec2::new(0.0, 18.0),
                                     egui::Align2::CENTER_CENTER,
@@ -342,6 +371,20 @@ impl EditorApp {
                                         == column
                             });
                             match mode {
+                                Mode::Accent if contour => {
+                                    pitch::syllable(
+                                        ui,
+                                        block,
+                                        group,
+                                        cell,
+                                        card,
+                                        accent,
+                                        enabled,
+                                        edit_origin.zip(edit_point),
+                                        response.double_clicked(),
+                                        self.locale,
+                                    );
+                                }
                                 Mode::Accent => {
                                     let mut high = group.high;
                                     if active {
@@ -383,7 +426,7 @@ impl EditorApp {
                                 Mode::Duration => unreachable!(),
                             }
                         }
-                        if intonation_pause {
+                        if intonation_pause || contour {
                             curve_break = true;
                         } else if matches!(mode, Mode::Accent | Mode::Intonation) {
                             if let Some((_, points, _)) =

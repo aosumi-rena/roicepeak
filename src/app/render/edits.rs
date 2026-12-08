@@ -32,6 +32,7 @@ fn phone_preview(
     controls: &Tensor,
     raw_durations: &[f32],
     raw_intonation: &[f32],
+    natural_pitch: &[Option<[f32; 3]>],
     query_timing: &[roicepeak::synthesis::PhoneTiming],
     analysis: &Analysis,
     edits: &Edits,
@@ -85,6 +86,13 @@ fn phone_preview(
                 .unwrap_or(0.0)
                 + raw_intonation[reference[3]],
             raw_query_intonation: raw_intonation[reference[3]],
+            raw_pitch: natural_pitch.get(reference[3]).copied().flatten(),
+            pitch_measured: reference[3] < natural_pitch.len(),
+            pitch_curve: edits
+                .syllable_pitch
+                .get(&reference[3])
+                .copied()
+                .unwrap_or_default(),
             raw_query_duration_seconds: f64::from(raw_durations[i]),
             high: high.get(&reference[3]).copied().unwrap_or(false),
             accent_code: codes[i],
@@ -155,6 +163,7 @@ pub(super) fn preview(
         &controls.values,
         query.raw_query_durations(),
         &query.intonation_coordinates(true),
+        &query.natural_pitch(),
         &controls.phone_timing,
         analysis,
         edits,
@@ -189,6 +198,7 @@ pub(super) fn unpack(
         controls,
         &render.raw_query_durations,
         &render.raw_query_intonation,
+        &render.natural_pitch,
         &render.phone_timing,
         analysis,
         edits,
@@ -269,6 +279,16 @@ fn annotate_parts(
             {
                 return Err(Error("Conflicting accent edits in one mora".into()));
             }
+        }
+        if edit.pitch_curve != [0; 3] {
+            if edits
+                .syllable_pitch
+                .insert(slot, edit.pitch_curve)
+                .is_some_and(|v| v != edit.pitch_curve)
+            {
+                return Err(Error("Conflicting syllable pitch curves".into()));
+            }
+            changed = true;
         }
         if edit.intonation_delta != 0.0 {
             if pitch

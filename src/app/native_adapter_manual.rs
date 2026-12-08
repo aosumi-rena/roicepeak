@@ -128,7 +128,7 @@ pub(super) fn decode(value: &Value, id: u64, path: &str) -> Result<NativeSentenc
                 path: &a_path,
             }
             .unsigned()?;
-            roicepeak::phonemes::code_name(code).map_err(|e| format!("{a_path}: {e}"))?;
+            roicepeak::phonemes::validate_code(code).map_err(|e| format!("{a_path}: {e}"))?;
             let i_path = child_path(&path, "i");
             let intonation_delta = Field {
                 value: field("i")?,
@@ -204,6 +204,17 @@ pub(super) fn decode(value: &Value, id: u64, path: &str) -> Result<NativeSentenc
                 prediction_eligible: read_bool("ig")?,
                 accent_edited: read_bool("u")?,
                 intonation_delta,
+                pitch_curve: mora
+                    .get("pitch-curve")
+                    .map(|v| {
+                        let curve = serde_json::from_value(v.clone())
+                            .map_err(|e| format!("{path}/pitch-curve: {e}"))?;
+                        roicepeak::syllable_pitch::valid(&curve)
+                            .then_some(curve)
+                            .ok_or_else(|| format!("{path}/pitch-curve: pitch out of range"))
+                    })
+                    .transpose()?
+                    .unwrap_or_default(),
                 phones,
             });
         }
@@ -309,6 +320,13 @@ impl NativeSentenceDraft {
                 }
                 if source.accent_edited != mora.accent_edited {
                     target["u"] = mora.accent_edited.into();
+                }
+                if source.pitch_curve != mora.pitch_curve {
+                    if mora.pitch_curve == [0; 3] {
+                        target.as_object_mut().unwrap().remove("pitch-curve");
+                    } else {
+                        target["pitch-curve"] = serde_json::json!(mora.pitch_curve);
+                    }
                 }
                 if source.intonation_delta.to_bits() != mora.intonation_delta.to_bits() {
                     target["i"] = Value::from(f64::from(mora.intonation_delta));

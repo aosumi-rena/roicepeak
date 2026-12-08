@@ -61,7 +61,7 @@ pub(super) fn replacement(sentence: &SentenceState) -> Result<Value, String> {
         let mut morae = Vec::with_capacity(word.morae.len());
         for mora in &word.morae {
             let code = mora.authored_code();
-            roicepeak::phonemes::code_name(code).map_err(|e| e.to_string())?;
+            roicepeak::phonemes::validate_code(code).map_err(|e| e.to_string())?;
             let phones = mora
                 .phones
                 .iter()
@@ -71,10 +71,12 @@ pub(super) fn replacement(sentence: &SentenceState) -> Result<Value, String> {
                 },"d":phone.duration.value,"n":phone.stored_nucleus})
                 })
                 .collect::<Vec<_>>();
-            morae.push(
-                json!({"s":mora.reading,"a":code,"ig":mora.prediction_eligible,
-                "u":mora.accent_edited,"i":f64::from(mora.intonation_delta),"p":phones}),
-            );
+            let mut syllable = json!({"s":mora.reading,"a":code,"ig":mora.prediction_eligible,
+                "u":mora.accent_edited,"i":f64::from(mora.intonation_delta),"p":phones});
+            if mora.pitch_curve != [0; 3] {
+                syllable["pitch-curve"] = json!(mora.pitch_curve);
+            }
+            morae.push(syllable);
         }
         tokens.push(
             json!({"s":word.surface,"pos":word.pos,"lang":word.language - 1,"pe":word.pronunciation_edited,

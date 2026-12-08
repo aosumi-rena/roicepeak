@@ -113,8 +113,8 @@ pub(super) fn extend(
                 .ok_or("Catalog voice binding is missing")?;
             keys.extend(
                 binding
-                    .emotion_bindings
-                    .iter()
+                    .bindings()
+                    .flat_map(|model| &model.emotion_bindings)
                     .map(|emotion| emotion.key.clone()),
             );
         }

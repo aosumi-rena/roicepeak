@@ -56,6 +56,16 @@ impl PreparedQuery {
     pub fn intonation_coordinates(&self, invert: bool) -> Vec<f32> {
         super::intonation::coordinates(&self.encoded, &self.prosody, &self.style, invert)
     }
+    pub fn natural_pitch(&self) -> Vec<Option<[f32; 3]>> {
+        self.semantic.as_ref().map_or_else(Vec::new, |query| {
+            let counts: Vec<_> = std::iter::once(0)
+                .chain(query.counts.iter().copied())
+                .chain([0])
+                .collect();
+            crate::syllable_pitch::measured(&self.encoded, &counts, &query.natural_hz)
+        })
+    }
+
     pub fn prediction_mask(&self) -> Option<&[bool]> {
         self.prediction_mask.as_deref()
     }
@@ -188,14 +198,17 @@ impl Synthesizer {
         target_sample: usize,
         emit: &mut dyn FnMut(usize, &[f32]) -> Result<()>,
     ) -> Result<(usize, Render)> {
-        let mut first_frame =
-            if target_sample == 0 || prepared.envelope.is_some() || prepared.semantic.is_some() {
-                0
-            } else {
-                self.seek_preroll_samples().map_or(0, |preroll| {
-                    target_sample.saturating_sub(preroll) / crate::vocoder::HOP
-                })
-            };
+        let mut first_frame = if target_sample == 0
+            || !edits.syllable_pitch.is_empty()
+            || prepared.envelope.is_some()
+            || prepared.semantic.is_some()
+        {
+            0
+        } else {
+            self.seek_preroll_samples().map_or(0, |preroll| {
+                target_sample.saturating_sub(preroll) / crate::vocoder::HOP
+            })
+        };
         let scalars = self.validate_parameters(params, edits)?;
         if first_frame != 0
             && (prepared.contour.is_some()

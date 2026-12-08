@@ -14,6 +14,11 @@ pub(super) struct Mora {
     pub(super) index: usize,
     pub(super) reading: String,
     pub(super) high: bool,
+    pub(super) code: u32,
+    pub(super) raw_pitch: Option<[f32; 3]>,
+    pub(super) pitch_measured: bool,
+    pub(super) pitch_curve: roicepeak::syllable_pitch::Knots,
+    pub(super) has_nucleus: bool,
     pub(super) intonation: f32,
     pub(super) raw_intonation: f32,
     pub(super) duration: Option<state::DurationState>,
@@ -120,6 +125,13 @@ pub(super) fn words(block: &Block) -> Vec<Word> {
                     Mora {
                         index,
                         reading,
+                        code: mora.code,
+                        pitch_measured: projection
+                            .is_some_and(|p| block.segments[p.phones.start].pitch_measured),
+                        raw_pitch: projection
+                            .and_then(|p| block.segments[p.phones.start].raw_pitch),
+                        pitch_curve: mora.pitch_curve,
+                        has_nucleus: mora.phones.iter().any(|p| p.nucleus),
                         high: projection.map_or(mora.code == roicepeak::phonemes::HIGH, |p| p.high),
                         intonation: projection
                             .map_or(mora.intonation_delta + raw_intonation, |p| p.intonation),
@@ -166,6 +178,12 @@ impl Mora {
             }
             mora.code = code;
             mora.accent_edited = true;
+        }
+        self.project(block);
+    }
+    pub(super) fn pitch_knot(&self, block: &mut Block, knot: usize, cents: i16) {
+        if let Some(mora) = self.state(block) {
+            mora.pitch_curve[knot] = cents;
         }
         self.project(block);
     }

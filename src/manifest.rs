@@ -290,7 +290,7 @@ impl Manifest {
                             value.parse::<u32>()
                         };
                         let code = result.map_err(|_| invalid("invalid manifest accent code"))?;
-                        if !crate::prosody::CODES.contains(&code) {
+                        if crate::phonemes::validate_code(code).is_err() {
                             return Err(invalid("unsupported manifest accent code"));
                         }
                         Ok(code)
@@ -338,6 +338,7 @@ impl Manifest {
             duration: indexed_edits(fields.get("duration_edits").copied())?,
             authored_duration: Default::default(),
             intonation_delta: Default::default(),
+            syllable_pitch: Default::default(),
             boundary_silence: crate::synthesis::BoundarySilence::Predicted,
             scalar_layers: None,
             value_policy: Default::default(),
