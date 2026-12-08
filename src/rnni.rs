@@ -48,68 +48,42 @@ impl VoiceModels {
 mod duration;
 use crate::{
     Result, invalid,
-    tensor::{Tensor, checked_elements, floats, u32_at},
+    tensor::{Tensor, checked_elements, floats},
 };
 pub use duration::DurationModel;
 use serde::de::DeserializeOwned;
 
 pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 
-pub(crate) fn header_size(prefix: &[u8], architecture: u32) -> Result<usize> {
-    if prefix.get(..4) != Some(b"RNNI")
-        || u32_at(prefix, 4)? != 1
-        || u32_at(prefix, 8)? != architecture
-    {
-        return Err(invalid("Unsupported RNNI model"));
-    }
-    let size = u32_at(prefix, 12)? as usize;
-    if size > 1024 * 1024 {
-        return Err(invalid("RNNI header size limit"));
-    }
-    Ok(size)
-}
-
-struct Weights<'a>(&'a [u8]);
+struct Weights<'a>(librnni::Weights<'a>);
 
 impl<'a> Weights<'a> {
-    fn open<T: DeserializeOwned>(bytes: &'a [u8], architecture: u32) -> Result<(T, Self)> {
-        Self::open_limited(bytes, architecture, MAX_BYTES)
-    }
-
-    fn open_limited<T: DeserializeOwned>(
+    fn open<T: DeserializeOwned>(
         bytes: &'a [u8],
         architecture: u32,
         limit: usize,
     ) -> Result<(T, Self)> {
-        if bytes.len() > limit {
-            return Err(invalid("Unsupported RNNI model"));
-        }
-        let end = 16 + header_size(bytes, architecture)?;
-        let header = bytes
-            .get(16..end)
-            .ok_or_else(|| invalid("Incomplete RNNI header"))?;
-        Ok((
-            serde_json::from_slice(header).map_err(|e| invalid(e.to_string()))?,
-            Self(&bytes[end..]),
-        ))
+        let (header, payload) = librnni::open(bytes, architecture, limit)?;
+        Ok((header, Self(payload)))
+    }
+
+    fn tensor_bytes(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        dtype: librnni::DType,
+    ) -> Result<&'a [u8]> {
+        checked_elements(rows, cols)?;
+        Ok(self.0.tensor(&[rows, cols], dtype)?)
     }
 
     fn tensor(&mut self, rows: usize, cols: usize) -> Result<Tensor> {
-        let n = checked_elements(rows, cols)? * 4;
-        let (data, rest) = self
-            .0
-            .split_at_checked(n)
-            .ok_or_else(|| invalid("Incomplete RNNI tensor"))?;
-        self.0 = rest;
-        Tensor::new(rows, cols, floats(data))
+        let bytes = self.tensor_bytes(rows, cols, librnni::DType::F32)?;
+        Tensor::new(rows, cols, floats(bytes))
     }
 
     fn finish(self) -> Result<()> {
-        if self.0.is_empty() {
-            Ok(())
-        } else {
-            Err(invalid("Trailing RNNI data"))
-        }
+        Ok(self.0.finish()?)
     }
 }
 

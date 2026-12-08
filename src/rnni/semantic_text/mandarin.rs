@@ -71,7 +71,7 @@ pub(super) struct ReadingModel {
 
 impl ReadingModel {
     pub(super) fn parse(bytes: &[u8], lexicon: &SemanticLexicon) -> Result<Self> {
-        let (mut h, mut data) = Weights::open::<Header>(bytes, 8)?;
+        let (mut h, mut data) = Weights::open::<Header>(bytes, 8, crate::rnni::MAX_BYTES)?;
         let n = h.vocabulary.len();
         if [h.bos, h.eos, h.unknown].iter().any(|&id| id >= n)
             || [h.embedding, h.hidden, h.projection]

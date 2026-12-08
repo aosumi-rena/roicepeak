@@ -7,12 +7,7 @@ pub(super) use draws::acoustic_noise;
 pub use sample::{SemanticSample, SemanticSampling};
 
 use super::Weights;
-use crate::{
-    Result,
-    graph::Budget,
-    invalid,
-    tensor::{Tensor, checked_elements},
-};
+use crate::{Result, graph::Budget, invalid, tensor::Tensor};
 use block::{Block, Cache};
 use projection::Projection;
 use serde::Deserialize;
@@ -43,12 +38,7 @@ enum SamplingProfile {
 
 impl Weights<'_> {
     pub(super) fn half_tensor(&mut self, rows: usize, cols: usize) -> Result<Tensor> {
-        let size = checked_elements(rows, cols)? * 2;
-        let (bytes, rest) = self
-            .0
-            .split_at_checked(size)
-            .ok_or_else(|| invalid("Incomplete semantic model weights"))?;
-        self.0 = rest;
+        let bytes = self.tensor_bytes(rows, cols, librnni::DType::F16)?;
         let values = bytes
             .chunks_exact(2)
             .map(|pair| half::f16::from_le_bytes([pair[0], pair[1]]).to_f32())
@@ -73,7 +63,7 @@ impl SemanticModel {
     pub const MAX_BYTES: usize = 384 * 1024 * 1024;
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (h, mut w) = Weights::open_limited::<Header>(bytes, 4, Self::MAX_BYTES)?;
+        let (h, mut w) = Weights::open::<Header>(bytes, 4, Self::MAX_BYTES)?;
         if !(2..=2048).contains(&h.width)
             || h.width % 2 != 0
             || h.heads == 0

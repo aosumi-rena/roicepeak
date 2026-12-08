@@ -147,7 +147,7 @@ impl SemanticDecoder {
     pub const MAX_BYTES: usize = 256 * 1024 * 1024;
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (h, mut w) = Weights::open_limited::<Header>(bytes, 6, Self::MAX_BYTES)?;
+        let (h, mut w) = Weights::open::<Header>(bytes, 6, Self::MAX_BYTES)?;
         h.validate()?;
         let codes = w.half_tensor(h.codes, h.code_width)?;
         let phones = w.half_tensor(h.phones, h.hidden)?;

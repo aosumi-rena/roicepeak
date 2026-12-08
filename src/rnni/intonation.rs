@@ -79,7 +79,7 @@ fn rest(symbol: &str) -> bool {
 
 impl IntonationModel {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (header, mut data) = Weights::open::<Header>(bytes, 2)?;
+        let (header, mut data) = Weights::open::<Header>(bytes, 2, crate::rnni::MAX_BYTES)?;
         if header.columns != COLUMNS
             || header.hidden != [64, 32]
             || header

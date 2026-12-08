@@ -3,7 +3,7 @@ use crate::{
     Result,
     graph::{Affine, Budget, FallibleRows},
     invalid,
-    tensor::{Tensor, checked_elements, product},
+    tensor::{Tensor, product},
 };
 use half::{f16, slice::HalfFloatSliceExt};
 
@@ -37,13 +37,8 @@ impl Weights<'_> {
                 bias.map(|t| t.values().to_vec()),
             )?));
         }
-        let size = checked_elements(outputs, inputs)?;
-        let (bytes, rest) = self
-            .0
-            .split_at_checked(size * 2)
-            .ok_or_else(|| invalid("Incomplete semantic projection"))?;
-        self.0 = rest;
-        let mut weights = vec![f16::ZERO; size];
+        let bytes = self.tensor_bytes(outputs, inputs, librnni::DType::F16)?;
+        let mut weights = vec![f16::ZERO; bytes.len() / 2];
         for first in (0..outputs).step_by(TILE) {
             let width = TILE.min(outputs - first);
             let panel = &mut weights[first * inputs..(first + width) * inputs];

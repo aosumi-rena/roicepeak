@@ -42,7 +42,7 @@ pub struct AcousticModel {
 
 impl AcousticModel {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (h, mut data) = Weights::open::<Header>(bytes, 3)?;
+        let (h, mut data) = Weights::open::<Header>(bytes, 3, crate::rnni::MAX_BYTES)?;
         if h.columns != features::COLUMNS
             || h.numeric != features::NUMERIC
             || (

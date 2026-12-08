@@ -29,7 +29,7 @@ pub struct DurationModel {
 
 impl DurationModel {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (header, mut data) = Weights::open::<Header>(bytes, 1)?;
+        let (header, mut data) = Weights::open::<Header>(bytes, 1, crate::rnni::MAX_BYTES)?;
         let enabled = &header.languages;
         if enabled.is_empty()
             || enabled.iter().any(|l| {

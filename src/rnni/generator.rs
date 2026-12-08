@@ -49,7 +49,7 @@ impl WaveDecoder {
     pub const MAX_BYTES: usize = 384 * 1024 * 1024;
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let (h, mut w) = Weights::open_limited::<Header>(bytes, 5, Self::MAX_BYTES)?;
+        let (h, mut w) = Weights::open::<Header>(bytes, 5, Self::MAX_BYTES)?;
         let odd_kernel = |k: usize| (1..=31).contains(&k) && k % 2 == 1;
         if !(8000..=96000).contains(&h.sample_rate)
             || !(1..=2048).contains(&h.latent)

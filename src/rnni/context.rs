@@ -45,7 +45,7 @@ struct Encoding {
 impl ContextEncoder {
     pub const MAX_BYTES: usize = 768 * 1024 * 1024;
     pub fn parse(bytes: Vec<u8>) -> Result<Self> {
-        let (h, payload) = Weights::open_limited::<Header>(&bytes, 7, Self::MAX_BYTES)?;
+        let (h, payload) = Weights::open::<Header>(&bytes, 7, Self::MAX_BYTES)?;
         if !(1..=65536).contains(&h.vocab.len())
             || !(1..=2048).contains(&h.width)
             || !(1..=8192).contains(&h.hidden)
@@ -63,10 +63,10 @@ impl ContextEncoder {
         let layer = 4 * d * d + 2 * d * h.hidden as u64 + 9 * d + h.hidden as u64;
         let elements =
             (h.vocab.len() as u64 + h.positions as u64 + 3) * d + h.layers as u64 * layer;
-        if payload.0.len() as u64 != 2 * elements {
+        if payload.0.remaining().len() as u64 != 2 * elements {
             return Err(invalid("Text encoder weight size mismatch"));
         }
-        let start = bytes.len() - payload.0.len();
+        let start = bytes.len() - payload.0.remaining().len();
         let count = h.vocab.len();
         let vocab: BTreeMap<_, _> = h
             .vocab
@@ -239,9 +239,10 @@ impl ContextEncoder {
         let width = self.width;
         let seq = ids.len();
         let raw = &self.bytes[self.start..];
-        let (words, rest) = raw.split_at(2 * self.vocab.len() * width);
-        let (positions, rest) = rest.split_at(2 * self.positions * width);
-        let mut weights = Weights(rest);
+        let mut payload = librnni::Weights::new(raw);
+        let words = payload.tensor(&[self.vocab.len(), width], librnni::DType::F16)?;
+        let positions = payload.tensor(&[self.positions, width], librnni::DType::F16)?;
+        let mut weights = Weights(payload);
         let segment = weights.half_tensor(1, width)?;
         let mut x = Tensor::zeros(seq, width)?;
         let row = |data: &[u8], i: usize, j: usize| {

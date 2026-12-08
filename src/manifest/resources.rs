@@ -73,10 +73,7 @@ impl NeuralResources {
         &self,
         languages: &[crate::speech_frontend::Language],
     ) -> Result<()> {
-        use std::{
-            collections::{BTreeMap, BTreeSet},
-            io::Read,
-        };
+        use std::collections::{BTreeMap, BTreeSet};
         #[derive(serde::Deserialize)]
         struct Header {
             languages: BTreeSet<String>,
@@ -102,12 +99,7 @@ impl NeuralResources {
             {
                 return Err(invalid("Expected a bounded RNNI model file"));
             }
-            let mut prefix = [0; 16];
-            file.read_exact(&mut prefix)?;
-            let mut bytes = vec![0; crate::rnni::header_size(&prefix, architecture)?];
-            file.read_exact(&mut bytes)?;
-            let header: Header =
-                serde_json::from_slice(&bytes).map_err(|e| invalid(e.to_string()))?;
+            let header: Header = librnni::read_header(&mut file, architecture)?;
             if !header
                 .vocab
                 .get(1)
